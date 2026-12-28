@@ -29,10 +29,14 @@ Singleton {
 	function has(appId: string): bool { return ToplevelManager.toplevels.values.some(w => w.appId === appId); }
 	readonly property bool terminalOpen: has("awl-terminal")
 	readonly property bool storeOpen: has("awl-store")
+	readonly property bool configOpen: has("awl-config")
+	readonly property bool statusOpen: Ui.statusScreen !== ""
 
 	// where: where the card sits (c middle, b beside the start menu, l beside the dock, lb beside the
-	// dock's bottom, r middle while the right side is in use, t under the top panel)
-	// spot: the edge pulsing where to go (b, l, lb, r, t; "" none)
+	// dock's bottom, r middle while the right side is in use, t under the top panel, br beside the
+	// status menu)
+	// spot: the edge pulsing where to go (b, l, lb, r, t, br the bottom right corner, rt where the mic
+	// and camera dots show; "" none)
 	// done: the step is done (none: Next). enter: run as the step starts.
 	readonly property var steps: [
 		{ where: "c", spot: "", title: "Welcome to awl",
@@ -78,8 +82,18 @@ Singleton {
 		{ where: "t", spot: "t", title: "The top panel",
 			text: "Push your cursor against the middle of the top edge. The top panel drops down: what's playing, your tools, the weather and more, each in its own tab.",
 			done: () => root.dashOpen },
+		{ where: "t", spot: "t", title: "Your picture",
+			text: "In the top panel's Dashboard tab, click the circle with your first letter (or your picture) to pick a photo of you. It shows there, on the lock screen and when you log in." },
+		{ where: "br", spot: "br", title: "The status menu",
+			text: "Push your cursor into the bottom right corner and drag up. The status menu has quick switches: keep awake, autosave, gaming mode, the clean mic and recording, plus your workspaces and the recording while there is one.",
+			done: () => root.statusOpen },
+		{ where: "r", spot: "rt", title: "Mic and camera dots",
+			text: "When an app listens to your microphone, an orange dot shows at the right edge, up here; a green one when an app uses the camera.\n\nPoint at them to see which app it is and where it's connected on the internet. They can't be turned off, so nothing can listen without you seeing it." },
+		{ where: "b", spot: "b", title: "Config",
+			text: "Open the start menu and type “config”. Config changes how awl looks and works: its size, the glass, animations, the island, hotkeys, the lock screen, lyrics, Clipper and Lex, the voice assistant.",
+			done: () => root.configOpen },
 		{ where: "c", spot: "", title: "That's the basics",
-			text: "A few more places to find:\n• Drag down from the right of the top edge: your password vault and mail.\n• Drag up from the bottom right corner: the status menu.\n• Super+/ shows every key awl has.\n• Config, in the start menu, changes how awl looks and works.\n\nTake this tour again from Settings › About this PC › Tutorial mode.",
+			text: "Two more things to find:\n• Drag down from the right of the top edge: your password vault and mail.\n• Super+/ shows every key awl has.\n\nTake this tour again from Settings › About this PC › Tutorial mode.",
 			next: "Finish" }
 	]
 	readonly property bool doneNow: current?.done ? current.done() : false

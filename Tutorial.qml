@@ -51,6 +51,9 @@ PanelWindow {
 				x = right - w - g;
 			} else if (root.where === "t") {
 				y = has(r.dash) ? r.dash.y + r.dash.height + g : side.t + 130;
+			} else if (root.where === "br") {
+				x = has(r.status) ? r.status.x - w - g : W - side.r - w - 100;
+				y = H - side.b - h - (has(r.status) ? g : 70);
 			}
 			return Qt.point(Math.max(side.l + g, Math.min(W - side.r - w - g, x)),
 				Math.max(side.t + g, Math.min(H - side.b - h - g, y)));
@@ -63,6 +66,8 @@ PanelWindow {
 				: root.spot === "r" ? Qt.point(W - side.r / 2, H / 2)
 				: root.spot === "l" ? Qt.point(side.l / 2, side.t + 60)
 				: root.spot === "lb" ? Qt.point(side.l / 2, H - side.b - 110)
+				: root.spot === "br" ? Qt.point(W - 22, H - 22)
+				: root.spot === "rt" ? Qt.point(W - 16, side.t + 76 / Theme.scale + 14)
 				: Qt.point(-100, -100);
 		}
 

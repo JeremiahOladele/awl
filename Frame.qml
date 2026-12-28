@@ -482,7 +482,7 @@ Scope {
 			Binding { target: Tutor; property: "commanding"; value: menu.open && menu.commanding; when: canvas.tourScreen }
 			Binding { target: Tutor; property: "sideTab"; value: sidePanel.tab; when: canvas.tourScreen }
 			Binding { target: Tutor; property: "rects"; when: canvas.tourScreen
-				value: ({ menu: menu.glass, plate: plate.glass, controls: controls.glass, side: sidePanel.glass, dash: dash.glass }) }
+				value: ({ menu: menu.glass, plate: plate.glass, controls: controls.glass, side: sidePanel.glass, dash: dash.glass, status: status.glass }) }
 
 			Item {
 				id: area
