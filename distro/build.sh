@@ -3,8 +3,9 @@
 #
 #   distro/build.sh          run it as yourself; it asks for your password (sudo) for the last step
 #
-# Needs archiso (sudo pacman -S archiso). It downloads every package the image holds (2-3 GB)
-# from the Arch and CachyOS mirrors this computer uses; later builds reuse pacman's cache.
+# Needs archiso (sudo pacman -S archiso). It downloads every package the image holds (about
+# 1.4 GB) from the Arch and CachyOS mirrors this computer uses. Packages it got are kept in
+# pacman's cache, so if a download fails, running it again carries on from there.
 #
 # What it does:
 #   1. builds awl's package from this checkout's last commit (commit your changes first) into a
@@ -54,6 +55,9 @@ cat "$p/packages.awl" >> "$p/packages.x86_64"
 rm "$p/packages.awl"
 sed "s|@REPO@|$work/repo|" "$p/pacman.extra.conf" >> "$p/pacman.conf"
 rm "$p/pacman.extra.conf"
+# on a slow line pacman gives up on a mirror that sends nothing for 10 seconds, which stops the
+# whole build; wait instead
+sed -i 's/^\[options\]$/[options]\nDisableDownloadTimeout/' "$p/pacman.conf"
 install -Dm644 "$top/icons/awl-settings.svg" "$p/airootfs/usr/share/awl-installer/branding/awl/logo.svg"
 
 [ -z "${AWL_ISO_PROFILE_ONLY:-}" ] || { echo "Profile ready: $p"; exit 0; }
