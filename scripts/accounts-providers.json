@@ -1,0 +1,84 @@
+{
+  "_about": "Accounts (scripts/accounts.py): the services you can sign in to once and then let apps use with your fingerprint. signinHosts and authorize: an app asking you to sign in sends the browser to one of those hosts with a path starting with one of those (or, for one starting with *, holding the rest) (an OAuth sign-in). device: pages where a code an app shows is typed in. start: where you sign in once. More can be added the same way. codeFrom: the domains its emailed sign-in codes come from (Gmail must say the mail really is from there). codeHosts: the pages a code may be filled in on.",
+  "microsoft": {
+    "name": "Microsoft",
+    "letter": "M",
+    "color": "#7fb3ff",
+    "start": "https://login.live.com/",
+    "signinHosts": [
+      "login.live.com",
+      "login.microsoftonline.com"
+    ],
+    "authorize": [
+      "/oauth20_authorize.srf",
+      "*/oauth2/"
+    ],
+    "device": [
+      "https://www.microsoft.com/link",
+      "https://microsoft.com/link",
+      "https://microsoft.com/devicelogin",
+      "https://www.microsoft.com/devicelogin",
+      "https://login.microsoftonline.com/common/oauth2/deviceauth",
+      "https://login.live.com/oauth20_remoteconnect.srf"
+    ],
+    "who": "Your Microsoft email",
+    "codeFrom": [
+      "accountprotection.microsoft.com",
+      "microsoft.com"
+    ],
+    "codeHosts": [
+      "login.live.com",
+      "login.microsoftonline.com",
+      "account.live.com",
+      "account.microsoft.com"
+    ]
+  },
+  "github": {
+    "name": "GitHub",
+    "letter": "G",
+    "color": "#c9a7ff",
+    "start": "https://github.com/login",
+    "signinHosts": [
+      "github.com"
+    ],
+    "authorize": [
+      "/login/oauth/authorize",
+      "/login/oauth/select_account"
+    ],
+    "device": [
+      "https://github.com/login/device"
+    ],
+    "who": "Your GitHub username",
+    "codeFrom": [
+      "github.com"
+    ],
+    "codeHosts": [
+      "github.com"
+    ]
+  },
+  "google": {
+    "name": "Google",
+    "letter": "G",
+    "color": "#8fe0a8",
+    "start": "https://accounts.google.com/",
+    "signinHosts": [
+      "accounts.google.com"
+    ],
+    "authorize": [
+      "/o/oauth2/",
+      "/signin/oauth"
+    ],
+    "device": [
+      "https://www.google.com/device",
+      "https://google.com/device"
+    ],
+    "who": "Your Gmail address",
+    "codeFrom": [
+      "accounts.google.com",
+      "google.com"
+    ],
+    "codeHosts": [
+      "accounts.google.com"
+    ]
+  }
+}

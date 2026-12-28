@@ -1,0 +1,29 @@
+#!/bin/sh
+# hyprland-dialog: awl's look for Hyprland's own dialogs ("Application Not Responding", permission
+# requests). Hyprland finds it first on its PATH (~/.local/bin/hyprland-dialog links here: see
+# hyprland.lua's PATH), with hyprland-dialog's arguments: --title, --apptitle, --text, --buttons "A;B".
+# It opens HyprDialog.qml and prints the button picked and a newline, as hyprland-dialog does; closed
+# without one, nothing. Without quickshell, or if awl's dialog can't open, it's Hyprland's own.
+real=/usr/bin/hyprland-dialog
+here=$(dirname "$(readlink -f "$0")")
+command -v qs >/dev/null 2>&1 && [ -f "$here/../HyprDialog.qml" ] || exec "$real" "$@"
+args=$(python3 -c '
+import json, sys
+a, out, i = sys.argv[1:], {}, 0
+while i < len(a):
+    if a[i].startswith("--") and i + 1 < len(a):
+        out[a[i][2:]] = a[i + 1]
+        i += 2
+    else:
+        i += 1
+print(json.dumps(out))' "$@") || exec "$real" "$@"
+out=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/awl-dialog-XXXXXX") || exec "$real" "$@"
+rm -f "$out" # made again only when a button is picked: none there means closed (or it didn't open)
+AWL_DIALOG="$args" AWL_DIALOG_ANSWER="$out" AWL_DIALOG_PARENT=$$ qs -p "$here/../HyprDialog.qml" >/dev/null 2>&1 </dev/null
+status=$?
+if [ -f "$out" ]; then
+	printf '%s\n' "$(cat "$out")"
+	rm -f "$out"
+elif [ "$status" -ne 0 ]; then
+	exec "$real" "$@" # awl's dialog couldn't open: Hyprland's own
+fi

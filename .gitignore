@@ -1,0 +1,8 @@
+# Made when awl runs or is built, not part of awl itself
+__pycache__/
+*.pyc
+/flare/flare
+/flare/build/
+
+# A personal screenshot
+/where-dot-files.png

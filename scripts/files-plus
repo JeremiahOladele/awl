@@ -1,0 +1,3 @@
+#!/bin/sh
+# files-plus: the command other apps use to tag, link and find files in Files Plus. Try: files-plus help
+exec python3 "$(dirname "$(readlink -f "$0")")/files.py" cli "$@"

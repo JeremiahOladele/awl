@@ -1,0 +1,12 @@
+#!/bin/sh
+# share-picker: awl's screen-sharing picker, for Hyprland's portal (xdg-desktop-portal-hyprland reads
+# custom_picker_binary in ~/.config/hypr/xdph.conf). It opens SharePicker.qml and prints the choice
+# ("[SELECTION]...") for the portal; nothing printed means nothing is shared. Without quickshell it
+# falls back to Hyprland's own picker.
+command -v qs >/dev/null 2>&1 || exec hyprland-share-picker "$@"
+out=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/awl-share-XXXXXX") || exit 1
+token=""
+for a in "$@"; do [ "$a" = "--allow-token" ] && token=1; done
+AWL_SHARE_OUT="$out" AWL_SHARE_TOKEN="$token" qs -p "$(dirname "$(readlink -f "$0")")/../SharePicker.qml" >/dev/null 2>&1 </dev/null
+cat "$out"
+rm -f "$out"

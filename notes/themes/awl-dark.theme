@@ -1,0 +1,176 @@
+{
+ "metadata": {
+  "name": "awl Dark",
+  "revision": 2,
+  "license": "MIT",
+  "author": "awl",
+  "read-only": true
+ },
+ "text-styles": {
+  "Keyword": {
+   "text-color": "#c9a7ff",
+   "bold": true
+  },
+  "ControlFlow": {
+   "text-color": "#c9a7ff",
+   "bold": true
+  },
+  "Function": {
+   "text-color": "#9cc8ff"
+  },
+  "Variable": {
+   "text-color": "#f0b8d8"
+  },
+  "Operator": {
+   "text-color": "#b8b4c8"
+  },
+  "BuiltIn": {
+   "text-color": "#ffb38a"
+  },
+  "Extension": {
+   "text-color": "#8fe3cf"
+  },
+  "Preprocessor": {
+   "text-color": "#ffc861"
+  },
+  "Attribute": {
+   "text-color": "#8fe3cf"
+  },
+  "Char": {
+   "text-color": "#ffd58a"
+  },
+  "SpecialChar": {
+   "text-color": "#ffd58a"
+  },
+  "String": {
+   "text-color": "#a8e6a1"
+  },
+  "VerbatimString": {
+   "text-color": "#a8e6a1"
+  },
+  "SpecialString": {
+   "text-color": "#8fe3b0"
+  },
+  "Import": {
+   "text-color": "#c9a7ff"
+  },
+  "DataType": {
+   "text-color": "#8fd3e8"
+  },
+  "DecVal": {
+   "text-color": "#ffb38a"
+  },
+  "BaseN": {
+   "text-color": "#ffb38a"
+  },
+  "Float": {
+   "text-color": "#ffb38a"
+  },
+  "Constant": {
+   "text-color": "#ffb38a"
+  },
+  "Comment": {
+   "text-color": "#7d7890",
+   "italic": true
+  },
+  "Documentation": {
+   "text-color": "#8a85a0",
+   "italic": true
+  },
+  "Annotation": {
+   "text-color": "#ffc861"
+  },
+  "CommentVar": {
+   "text-color": "#b8b4c8"
+  },
+  "RegionMarker": {
+   "text-color": "#8fabb8"
+  },
+  "Information": {
+   "text-color": "#9cc8ff"
+  },
+  "Warning": {
+   "text-color": "#ffc861"
+  },
+  "Alert": {
+   "text-color": "#ff6b7d",
+   "bold": true
+  },
+  "Error": {
+   "text-color": "#ff6b7d",
+   "underline": true
+  },
+  "Others": {
+   "text-color": "#8fe3cf"
+  },
+  "Normal": {
+   "text-color": "#e6e3f0"
+  }
+ },
+ "editor-colors": {
+  "BackgroundColor": "#16141f",
+  "CodeFolding": "#1f1c2b",
+  "BracketMatching": "#3a3550",
+  "CurrentLine": "#1f1c2b",
+  "IconBorder": "#16141f",
+  "IndentationLine": "#1f1c2b",
+  "LineNumbers": "#5d5870",
+  "CurrentLineNumber": "#e6e3f0",
+  "MarkBookmark": "#9cc8ff",
+  "MarkBreakpointActive": "#ff6b7d",
+  "MarkBreakpointReached": "#ffc861",
+  "MarkBreakpointDisabled": "#5d5870",
+  "MarkExecution": "#a8e6a1",
+  "MarkWarning": "#ffc861",
+  "MarkError": "#ff6b7d",
+  "ModifiedLines": "#ffc861",
+  "ReplaceHighlight": "#a8e6a1",
+  "SavedLines": "#a8e6a1",
+  "SearchHighlight": "#3a3550",
+  "TextSelection": "#3a3550",
+  "Separator": "#1f1c2b",
+  "SpellChecking": "#ff6b7d",
+  "TabMarker": "#1f1c2b",
+  "TemplateBackground": "#1f1c2b",
+  "TemplatePlaceholder": "#3a3550",
+  "TemplateFocusedPlaceholder": "#3a3550",
+  "TemplateReadOnlyPlaceholder": "#1f1c2b",
+  "WordWrapMarker": "#1f1c2b"
+ },
+ "custom-styles": {
+  "awl Note": {
+   "Mark": {
+    "text-color": "#6f6a85"
+   },
+   "Heading 1": {
+    "text-color": "#b9d6ff",
+    "bold": true
+   },
+   "Heading 2": {
+    "text-color": "#a9c4e0",
+    "bold": true
+   },
+   "Heading 3": {
+    "text-color": "#c9c4dc",
+    "bold": true
+   },
+   "Bold": {
+    "text-color": "#f4f2fa",
+    "bold": true
+   },
+   "Quote": {
+    "text-color": "#a8a3bd",
+    "italic": true
+   },
+   "Point": {
+    "text-color": "#8fabb8",
+    "bold": true
+   },
+   "Bold Italic": {
+    "text-color": "#f4f2fa",
+    "bold": true,
+    "italic": true
+   }
+  }
+ }
+}

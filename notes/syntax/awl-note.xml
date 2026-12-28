@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE language>
+<!-- How Notes (NotesApp.qml) shows its own formatting in a note's words: the marks stay in the words,
+     dimmed, and what they mark is shown that way.
+       # Heading   ## Smaller heading   ### Smallest heading   > a quote
+       **bold**   *italic*   __underline__   ~~struck through~~   `code`
+       - a point   1. a numbered point   - [ ] a box to tick
+     Shown with the awl Dark and awl Light themes (their custom-styles for "awl Note"). -->
+<language name="awl Note" section="Markup" version="1" kateversion="5.79" extensions="" hidden="true" author="awl" license="MIT">
+  <highlighting>
+    <contexts>
+      <context name="Line" attribute="Normal Text" lineEndContext="#stay">
+        <StringDetect attribute="Mark" context="Heading3" String="### " column="0"/>
+        <StringDetect attribute="Mark" context="Heading2" String="## " column="0"/>
+        <StringDetect attribute="Mark" context="Heading1" String="# " column="0"/>
+        <StringDetect attribute="Mark" context="Quote" String="> " column="0"/>
+        <RegExpr attribute="Point" context="#stay" String="(?:[-*•]|\d+[.)]) (?:\[[ xX]\] )?" firstNonSpace="true"/>
+        <IncludeRules context="Inline"/>
+      </context>
+      <context name="Inline" attribute="Normal Text" lineEndContext="#stay">
+        <RegExpr attribute="Mark" context="BoldItalic" String="\*\*\*(?=[^\s*].*?\*\*\*)"/>
+        <RegExpr attribute="Mark" context="Bold" String="\*\*(?=[^\s*].*?\*\*)"/>
+        <RegExpr attribute="Mark" context="Italic" String="\*(?=[^\s*][^*]*\*)"/>
+        <RegExpr attribute="Mark" context="Underline" String="__(?=[^\s_].*?__)"/>
+        <RegExpr attribute="Mark" context="Strike" String="~~(?=[^\s~].*?~~)"/>
+        <RegExpr attribute="Code" context="#stay" String="`[^`]+`"/>
+      </context>
+      <context name="Heading1" attribute="Heading 1" lineEndContext="#pop"/>
+      <context name="Heading2" attribute="Heading 2" lineEndContext="#pop"/>
+      <context name="Heading3" attribute="Heading 3" lineEndContext="#pop"/>
+      <context name="Quote" attribute="Quote" lineEndContext="#pop">
+        <IncludeRules context="Inline"/>
+      </context>
+      <context name="Bold" attribute="Bold" lineEndContext="#pop">
+        <StringDetect attribute="Mark" context="#pop" String="**"/>
+      </context>
+      <context name="BoldItalic" attribute="Bold Italic" lineEndContext="#pop">
+        <StringDetect attribute="Mark" context="#pop" String="***"/>
+      </context>
+      <context name="Italic" attribute="Italic" lineEndContext="#pop">
+        <DetectChar attribute="Mark" context="#pop" char="*"/>
+      </context>
+      <context name="Underline" attribute="Underline" lineEndContext="#pop">
+        <StringDetect attribute="Mark" context="#pop" String="__"/>
+      </context>
+      <context name="Strike" attribute="Strike" lineEndContext="#pop">
+        <StringDetect attribute="Mark" context="#pop" String="~~"/>
+      </context>
+    </contexts>
+    <itemDatas>
+      <itemData name="Normal Text" defStyleNum="dsNormal"/>
+      <itemData name="Mark" defStyleNum="dsComment" italic="0" bold="0"/>
+      <itemData name="Heading 1" defStyleNum="dsFunction" bold="1"/>
+      <itemData name="Heading 2" defStyleNum="dsFunction" bold="1"/>
+      <itemData name="Heading 3" defStyleNum="dsFunction" bold="1"/>
+      <itemData name="Bold" defStyleNum="dsNormal" bold="1"/>
+      <itemData name="Bold Italic" defStyleNum="dsNormal" bold="1" italic="1"/>
+      <itemData name="Italic" defStyleNum="dsNormal" italic="1"/>
+      <itemData name="Underline" defStyleNum="dsNormal" underline="1"/>
+      <itemData name="Strike" defStyleNum="dsNormal" strikeOut="1"/>
+      <itemData name="Code" defStyleNum="dsVerbatimString"/>
+      <itemData name="Quote" defStyleNum="dsDocumentation"/>
+      <itemData name="Point" defStyleNum="dsOthers" bold="1"/>
+    </itemDatas>
+  </highlighting>
+  <general>
+    <keywords casesensitive="1"/>
+  </general>
+</language>

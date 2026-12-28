@@ -1,0 +1,2 @@
+# awl's lock screen (Lock.qml): a finger on the fingerprint reader, one you've added with fprintd-enroll
+auth required pam_fprintd.so

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Hyprland (awl safe mode)
+Comment=Hyprland without awl: a plain bar, a terminal and awl's crash logs
+Exec=/usr/bin/start-hyprland -- -c /usr/local/share/awl/hyprland-safe.lua
+Type=Application
+DesktopNames=Hyprland
+Keywords=tiling;wayland;compositor;safe;

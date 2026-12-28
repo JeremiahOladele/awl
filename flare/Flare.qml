@@ -1,0 +1,1604 @@
+import QtQuick
+import QtQuick.Window
+import QtQuick.Controls.Basic
+import QtQuick.Dialogs
+import QtWebEngine
+import Flare.Native
+
+// Flare, awl's browser. The window: the address bar on top (centred, with the ad blocker and force
+// dark for the site you're on inside it; performance and extensions on the right), the side panel
+// of workspaces and tabs on the left, the music panel when it's open, and the page.
+// State lives in Fl.qml; the side panel in Sidebar.qml.
+Window {
+	id: win
+	width: 1440
+	height: 900
+	// small enough for a quarter of the screen (awl's split screen): narrow, it slims itself (`narrow`)
+	minimumWidth: 380
+	minimumHeight: 260
+	readonly property bool narrow: width < 860
+	// Started by awl for its music alone (flare --music): hidden until a page is asked for
+	visible: !Native.background
+	color: Fl.bg
+	title: (curTab && curTab.kind === "web" ? (curTab.title || Fl.host(curTab.url)) : curTab && Fl.pageTitles[curTab.kind] ? Fl.pageTitles[curTab.kind] : "New tab") + " — Flare"
+
+	property bool full: false                 // a page asked for fullscreen (video)
+	property var views: ({})                  // tab id → its page, made the first time the tab is shown
+	property var curView: null
+	readonly property var curTab: Fl.view(Fl.ws().active)
+	readonly property string curUrl: curView ? curView.url.toString() : ""
+	property var live: ({})                   // download id → live request
+	property int dlTick: 0
+	property int adRev: 0
+	readonly property real k: Fl.s("uiScale")  // Ctrl+plus / Ctrl+minus: the size of everything
+	property var logins: []                   // saved logins: sites and user names (passwords stay in the keyring)
+	property var lastUser: ({})               // the user name typed on a site's first sign-in step
+	readonly property string tok: "__flare" + Math.random().toString(36).slice(2) + "__"
+	function refreshLogins(): void { Native.listLogins(); }
+	function same(a: string, b: string): bool { return a.replace(/^www\./, "") === b.replace(/^www\./, ""); }
+	function loginsFor(host: string): var { return logins.filter(l => same(l.host, host)); }
+
+	// ---------------------------------------------------------------- the profile: cookies, cache, downloads
+	WebEngineProfilePrototype {
+		id: proto
+		storageName: "flare"
+		httpCacheType: WebEngineProfile.DiskHttpCache
+		persistentCookiesPolicy: WebEngineProfile.AllowPersistentCookies
+		persistentPermissionsPolicy: WebEngineProfile.PersistentPermissionsPolicy.StoreOnDisk
+	}
+	property var profile: null
+	Connections {
+		target: win.profile
+		// Saved on their own into the folder in Settings, or (auto-save off) asked where: Qt can't keep
+		// a download waiting, so it comes into a holding folder while awl's picker is open, and moves
+		// to the place picked once both are done (askWhere, moveDone). Closing the picker stops it.
+		function onDownloadRequested(d) {
+			const ask = !Fl.s("autoSave") && Fl.canPick();
+			const wanted = d.suggestedFileName || d.downloadFileName;
+			d.downloadDirectory = ask ? win.holding : Fl.saveFolder();
+			d.accept();
+			win.dropEmptyTab(d);
+			const id = "d" + Date.now() + "-" + d.id;
+			const l = Object.assign({}, win.live); l[id] = d; win.live = l;
+			Fl.st.downloads.push({ id: id, name: d.downloadFileName, dir: d.downloadDirectory, url: d.url.toString(), size: d.totalBytes, state: "going", time: Date.now(), ask: ask, dest: "" });
+			Fl.changed();
+			if (ask) win.askWhere(id, wanted);
+			d.receivedBytesChanged.connect(() => win.dlTick++);
+			d.isPausedChanged.connect(() => win.dlTick++);
+			d.isFinishedChanged.connect(() => {
+				const e = Fl.st.downloads.find(x => x.id === id);
+				if (e) {
+					e.state = d.state === WebEngineDownloadRequest.DownloadCompleted ? "done" : d.state === WebEngineDownloadRequest.DownloadCancelled ? "cancelled" : "failed";
+					e.size = d.receivedBytes;
+					e.name = d.downloadFileName;
+				}
+				Fl.changed();
+				win.dlTick++;
+				if (e && e.ask) { if (e.state === "done" && e.dest) win.moveDone(e); else if (e.state !== "done") win.dropHeld(e); return; }
+				if (e && e.state === "done") win.say("Downloaded " + e.name, "Show", () => Fl.openDownloads());
+				else if (e && e.state === "failed") win.say("Couldn't download " + e.name, "", null);
+			});
+			if (!ask) win.say("Downloading " + d.downloadFileName, "Show", () => Fl.openDownloads());
+		}
+	}
+	readonly property string holding: Native.home + "/.cache/flare/incoming" // made at start
+	property var asks: ({}) // download id → the picker's answer file
+	function askWhere(id: string, name: string): void {
+		const out = Native.env("XDG_RUNTIME_DIR") + "/flare-pick-" + id + ".json";
+		const req = { mode: "save", title: "Save " + name + " where?", accept: "Save", app: "Flare", name: name,
+			folder: Fl.saveFolder(), out: out, filters: [], multiple: false };
+		Native.run(["env", "AWL_PICK=" + JSON.stringify(req)].concat(Fl.picker()));
+		const a = Object.assign({}, asks); a[id] = { out: out, since: Date.now() }; asks = a;
+		askPoll.start();
+	}
+	Timer {
+		id: askPoll
+		interval: 400
+		repeat: true
+		onTriggered: {
+			const left = {};
+			for (const id in win.asks) {
+				const q = win.asks[id];
+				const e = Fl.st.downloads.find(x => x.id === id);
+				if (!e) continue;
+				if (!Native.exists(q.out)) {
+					if (Date.now() - q.since < 1800000) left[id] = q; // the picker was closed some other way: given up after 30 minutes
+					continue;
+				}
+				let a = null;
+				try { a = JSON.parse(Native.read(q.out)); } catch (err) { left[id] = q; continue; } // still being written
+				Native.run(["rm", "-f", "--", q.out]);
+				if (a && a.response === 0 && a.paths && a.paths.length) {
+					e.dest = a.paths[0];
+					Fl.changed();
+					win.dlTick++;
+					if (e.state === "done") win.moveDone(e);
+					else if (e.state === "going") win.say("Saving " + e.dest.split("/").pop() + " when it's done", "Show", () => Fl.openDownloads());
+				} else { // the picker closed without a place: the download stops
+					const d = win.live[id];
+					if (d && !d.isFinished) d.cancel();
+					else win.dropHeld(e);
+					e.state = "cancelled";
+					Fl.changed();
+					win.dlTick++;
+				}
+			}
+			win.asks = left;
+			if (Object.keys(left).length === 0) stop();
+		}
+	}
+	// a download that was asked where: to the place picked (the picker already asked about replacing)
+	function moveDone(e: var): void {
+		const from = e.dir + "/" + e.name;
+		Native.run(["mv", "-f", "--", from, e.dest]);
+		e.dir = e.dest.slice(0, e.dest.lastIndexOf("/"));
+		e.name = e.dest.split("/").pop();
+		e.ask = false;
+		Fl.changed();
+		win.dlTick++;
+		win.say("Saved " + e.name, "Show", () => Fl.openDownloads());
+	}
+	// stopped or failed while asking, or the picker closed after it finished: its file in the holding folder goes
+	function dropHeld(e: var): void {
+		if (e.dir === win.holding && e.name) Native.run(["rm", "-f", "--", e.dir + "/" + e.name]);
+		e.ask = false;
+	}
+
+	// Cosmetic part of the ad blocker: hides the boxes ads leave behind, before the page is shown.
+	readonly property string hideAds: `(() => {
+		const allow = %1;
+		if (allow.includes(location.hostname.replace(/^www\\./, ''))) return;
+		const s = document.createElement('style');
+		s.textContent = 'ins.adsbygoogle,.adsbygoogle,[id^="google_ads_iframe"],[id^="div-gpt-ad"],div[data-ad-slot],div[data-ad-unit],'
+			+ 'iframe[src*="doubleclick.net"],iframe[src*="googlesyndication"],.ad-banner,.ad-slot,.ad-wrapper,.ad-container,'
+			+ '.advert,.advertisement,[aria-label="Advertisement"],[aria-label="advertisement"],[id^="taboola-"],.taboola,'
+			+ '.trc_related_container,.OUTBRAIN,[data-widget-id^="taboola"],[data-google-query-id]{display:none!important}';
+		(document.head || document.documentElement).appendChild(s);
+	})()`
+	// Saved passwords: notices sign-ins (to offer saving) and login fields getting focus (to offer
+	// filling). It runs apart from the page's own scripts, and talks to Flare with a secret mark.
+	readonly property string pwScript: `(() => {
+		if (window.__flarePw) return;
+		window.__flarePw = true;
+		const T = '%1';
+		const say = (kind, d) => console.debug(T + JSON.stringify(Object.assign({ kind, host: location.hostname, top: window === window.top }, d || {})));
+		const seen = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+		const texty = i => /^(text|email|tel)?$/i.test(i.type);
+		const isUser = i => i instanceof HTMLInputElement && texty(i) && (/username|email/i.test(i.autocomplete)
+			|| /user|email|login|account|identifier|mail/i.test(i.name + ' ' + i.id + ' ' + (i.getAttribute('aria-label') || '') + ' ' + (i.placeholder || '')));
+		const isPass = i => i instanceof HTMLInputElement && i.type === 'password' && !/new-password/i.test(i.autocomplete);
+		const scope = el => el.form || (el.closest && el.closest('form')) || document;
+		const userFor = pw => {
+			const before = [...scope(pw).querySelectorAll('input')].filter(i => i !== pw && seen(i) && texty(i) && (i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING));
+			return before.find(isUser) || before.pop() || null;
+		};
+		let sent = '';
+		const capture = root => {
+			root = root || document;
+			const pw = [...root.querySelectorAll('input[type=password]')].find(p => p.value && seen(p));
+			if (pw) {
+				const u = userFor(pw), key = (u ? u.value : '') + '|' + pw.value;
+				if (key !== sent) { sent = key; say('save', { user: u ? u.value.trim() : '', pass: pw.value }); }
+				return;
+			}
+			const u = [...root.querySelectorAll('input')].find(i => isUser(i) && i.value && seen(i));
+			if (u) say('user', { user: u.value.trim() });
+		};
+		document.addEventListener('submit', e => capture(e.target), true);
+		document.addEventListener('click', e => {
+			const b = e.isTrusted && e.target.closest && e.target.closest('button, input[type=submit], [role=button]');
+			if (b) capture(b.form || b.closest('form') || document);
+		}, true);
+		document.addEventListener('keydown', e => { if (e.isTrusted && e.key === 'Enter' && e.target instanceof HTMLInputElement) capture(scope(e.target)); }, true);
+		window.addEventListener('pagehide', () => capture(document), true);
+		document.addEventListener('focusin', e => {
+			const i = e.target;
+			if (!(isPass(i) || isUser(i))) return;
+			window.__flareLast = i;
+			const r = i.getBoundingClientRect();
+			say('focus', { field: isPass(i) ? 'pass' : 'user', x: r.left, y: r.top, w: r.width, h: r.height });
+		}, true);
+		document.addEventListener('focusout', () => say('blur'), true);
+	})()`
+	// Fills the login form around the field last focused.
+	readonly property string fillScript: `((user, pass) => {
+		const el = window.__flareLast;
+		const root = el ? (el.form || el.closest('form') || document) : document;
+		const set = (i, v) => {
+			i.focus();
+			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, v);
+			i.dispatchEvent(new Event('input', { bubbles: true }));
+			i.dispatchEvent(new Event('change', { bubbles: true }));
+		};
+		const ins = [...root.querySelectorAll('input')].filter(i => i.getBoundingClientRect().width > 0);
+		const texty = i => /^(text|email|tel)?$/i.test(i.type);
+		const pw = ins.find(i => i.type === 'password');
+		const u = pw ? ins.filter(i => i !== pw && texty(i) && (i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING)).pop() : ins.find(texty);
+		if (u && user) set(u, user);
+		if (pw && pass) set(pw, pass);
+	})(%1, %2)`
+
+	function updateScripts(): void {
+		profile.userScripts.clear();
+		const media = WebEngine.script();
+		media.name = "flare-media";
+		media.sourceCode = mediaWatch.script;
+		media.injectionPoint = WebEngineScript.DocumentCreation;
+		media.worldId = WebEngineScript.MainWorld;
+		media.runsOnSubFrames = false;
+		profile.userScripts.insert(media);
+		const pw = WebEngine.script();
+		pw.name = "flare-passwords";
+		pw.sourceCode = pwScript.arg(tok);
+		pw.injectionPoint = WebEngineScript.DocumentReady;
+		pw.worldId = WebEngineScript.ApplicationWorld;
+		pw.runsOnSubFrames = true;
+		profile.userScripts.insert(pw);
+		if (!Fl.s("ads")) return;
+		const sc = WebEngine.script();
+		sc.name = "flare-hide-ads";
+		sc.sourceCode = hideAds.arg(JSON.stringify(Fl.s("allowAds")));
+		sc.injectionPoint = WebEngineScript.DocumentReady;
+		sc.worldId = WebEngineScript.ApplicationWorld;
+		sc.runsOnSubFrames = true;
+		profile.userScripts.insert(sc);
+	}
+
+	// ---------------------------------------------------------------- pages
+	Component {
+		id: viewComp
+		WebEngineView {
+			id: v
+			property string tabId
+			property var pendingPerm: null
+			property int found: 0
+			property int foundAt: 0
+			property var pendingSave: null
+			property var fillOffer: null
+			property real pageZoom: 1
+			// drawn at full size inside the scaled window, so pages stay sharp at any size
+			width: parent ? parent.width * win.k : 0
+			height: parent ? parent.height * win.k : 0
+			scale: 1 / win.k
+			transformOrigin: Item.TopLeft
+			zoomFactor: win.k * pageZoom
+			visible: false
+			profile: win.profile
+			settings.forceDarkMode: Fl.darkFor(v.url.toString())
+			settings.fullScreenSupportEnabled: true
+			settings.dnsPrefetchEnabled: !Fl.lowPower
+			settings.playbackRequiresUserGesture: false
+			onTitleChanged: Fl.setInfo(tabId, "title", title)
+			onUrlChanged: Fl.setInfo(tabId, "url", url.toString())
+			onIconChanged: Fl.setInfo(tabId, "icon", icon.toString())
+			onLoadingChanged: r => { if (r.status === WebEngineView.LoadStartedStatus) Native.resetBlocked(Fl.rawHost(r.url.toString())); }
+			onNewWindowRequested: req => win.newWindow(req, v)
+			onWindowCloseRequested: Fl.closeTab(tabId)
+			onFullScreenRequested: req => {
+				req.accept();
+				win.full = req.toggleOn;
+				win.visibility = req.toggleOn ? Window.FullScreen : Window.Windowed;
+			}
+			onPermissionRequested: p => v.pendingPerm = p
+			onFindTextFinished: r => { found = r.numberOfMatches; foundAt = r.activeMatch; }
+			onJavaScriptConsoleMessage: (level, message) => {
+				if (!message.startsWith(win.tok)) return;
+				try { win.pwMessage(v, JSON.parse(message.slice(win.tok.length))); } catch (e) {}
+			}
+			onRenderProcessTerminated: (status, code) => {
+				if (status !== WebEngineView.NormalTerminationStatus && v === win.curView) win.say("This page stopped working", "Reload", () => v.reload());
+			}
+		}
+	}
+
+	// Pop-ups a page opens for signing in and the like get a small window of their own.
+	Component {
+		id: popupComp
+		Window {
+			id: pw
+			property alias view: pv
+			width: 520; height: 680
+			visible: true
+			color: Fl.bg
+			title: pv.title
+			WebEngineView {
+				id: pv
+				anchors.fill: parent
+				profile: win.profile
+				onWindowCloseRequested: pw.destroy()
+				onNewWindowRequested: req => win.newWindow(req, null)
+			}
+			onClosing: pw.destroy()
+		}
+	}
+
+	function pwMessage(v: var, m: var): void {
+		const h = m.host;
+		if (m.kind === "user") {
+			const l = Object.assign({}, lastUser); l[h] = { user: m.user, t: Date.now() }; lastUser = l;
+		} else if (m.kind === "save") {
+			if (!m.pass || Fl.s("neverSave").includes(h.replace(/^www\./, ""))) return;
+			const recent = lastUser[h] && Date.now() - lastUser[h].t < 600000 ? lastUser[h].user : "";
+			const user = m.user || recent;
+			const have = loginsFor(h).find(l => l.user === user);
+			const offer = { host: h.replace(/^www\./, ""), user: user, pass: m.pass, update: !!have };
+			if (!have) { v.pendingSave = offer; return; }
+			Native.password(have.host, user, Fl.ask((ok, pw) => { if (!ok || pw !== m.pass) v.pendingSave = offer; }));
+		} else if (m.kind === "focus") {
+			v.fillOffer = m.top && loginsFor(h).length ? { host: h, x: m.x, y: m.y, w: m.w, h: m.h } : null;
+			hideOffer.stop();
+		} else if (m.kind === "blur") hideOffer.restart();
+	}
+	Timer { id: hideOffer; interval: 250; onTriggered: if (win.curView && !fillMenu.hovered && win.active) win.curView.fillOffer = null }
+	function fill(v: var, l: var): void {
+		v.fillOffer = null;
+		Native.password(l.host, l.user, Fl.ask((ok, pass) => {
+			if (ok) v.runJavaScript(fillScript.arg(JSON.stringify(l.user)).arg(JSON.stringify(pass)), WebEngineScript.ApplicationWorld);
+			else win.say("Couldn't read the password: the keyring isn't answering", "", null);
+		}));
+	}
+
+	// A tab opened only for a download (a link to a file, as Discord's are) has no page to show and
+	// would stay blank: it goes, as in other browsers, and the download shows as usual.
+	function dropEmptyTab(d: var): void {
+		const bare = u => String(u).split(/[?#]/)[0];
+		for (const id in views) {
+			const v = views[id], t = Fl.tab(id);
+			if (!t || t.kind !== "web" || v.canGoBack) continue;
+			if (d.view ? d.view !== v : bare(v.url) !== bare(d.url) && bare(t.url) !== bare(d.url)) continue;
+			const keep = Fl.closed;
+			Fl.closeTab(id);
+			Fl.closed = keep; // not one to bring back with Ctrl+Shift+T
+			return;
+		}
+	}
+	function viewFor(id: string, create: bool): var {
+		let v = views[id];
+		if (!v && create) {
+			v = viewComp.createObject(pages, { tabId: id });
+			const t = Fl.tab(id);
+			if (t && t.url) v.url = t.url;
+			views[id] = v;
+		}
+		return v || null;
+	}
+	function sync(): void {
+		if (!win.visible) return; // pages are made once the window shows
+		const t = Fl.tab(Fl.ws().active);
+		const cur = t && t.kind === "web" ? viewFor(t.id, true) : null;
+		for (const id in views) {
+			const v = views[id];
+			if (v === cur) {
+				v.lifecycleState = WebEngineView.LifecycleState.Active;
+				v.visible = true;
+			} else {
+				v.visible = false;
+				v.lifecycleState = Fl.lowPower && !v.recentlyAudible ? WebEngineView.LifecycleState.Frozen : WebEngineView.LifecycleState.Active;
+			}
+		}
+		if (curView !== cur) { curView = cur; find.close(); }
+	}
+	Connections {
+		target: Fl
+		function onRevChanged() { win.sync(); }
+		function onActivated(id) { win.sync(); }
+		function onLowPowerChanged() { win.sync(); }
+		function onClosing(id) {
+			const v = win.views[id];
+			if (v) { delete win.views[id]; if (win.curView === v) win.curView = null; v.destroy(); }
+		}
+		function onToSidebar(id) { win.sendToSide(id); }
+	}
+	// "Send to sidebar": the tab's own page moves to awl's side panel (MusicHost.qml, side), still
+	// playing where it was; its tab goes. "Open in Flare" there brings it back as a tab (takeBack).
+	function sendToSide(id: string): void {
+		const v = viewFor(id, true);
+		delete views[id];
+		if (curView === v) curView = null;
+		const keep = Fl.closed;
+		Fl.closeTab(id); // not in `views` any more: the page stays
+		Fl.closed = keep;
+		musicHost.takeSide(v);
+	}
+	function takeBack(v: var): void {
+		const w = Fl.ws();
+		const t = { id: Fl.newId("t"), kind: "web", url: v.url.toString(), title: v.title, icon: "", island: "", pinned: false };
+		v.tabId = t.id;
+		views[t.id] = v;
+		v.parent = pages;
+		v.width = Qt.binding(() => v.parent ? v.parent.width * win.k : 0);
+		v.height = Qt.binding(() => v.parent ? v.parent.height * win.k : 0);
+		v.scale = Qt.binding(() => 1 / win.k);
+		v.zoomFactor = Qt.binding(() => win.k * v.pageZoom);
+		v.settings.fullScreenSupportEnabled = true;
+		w.tabs.push(t);
+		Fl.activate(t.id);
+		if (!win.visible) win.show();
+		win.raise();
+		win.requestActivate();
+	}
+	function newWindow(req: var, from: var): void {
+		if (req.destination === WebEngineNewWindowRequest.InNewDialog) {
+			const p = popupComp.createObject(win);
+			req.openIn(p.view);
+			return;
+		}
+		const prev = Fl.ws().active;
+		const t = Fl.newTab("", "web", from ? from.tabId : prev);
+		req.openIn(viewFor(t.id, true));
+		if (req.destination === WebEngineNewWindowRequest.InNewBackgroundTab) Fl.activate(prev);
+	}
+	// Opens an address in the tab you're on (a new-tab page becomes that site).
+	function go(url: string): void {
+		const t = Fl.tab(Fl.ws().active);
+		if (!t) return;
+		if (t.kind !== "web") { t.kind = "web"; t.url = url; Fl.changed(); }
+		else if (curView) curView.url = url;
+		if (curView) curView.forceActiveFocus();
+	}
+	function open(url: string): void { Fl.newTab(Fl.toUrl(url), "web", Fl.ws().active); }
+
+	// ---- Accounts (awl's scripts/accounts.py): an app sent Flare to the sign-in page of an account
+	// you have in awl. The page waits until you say yes in awl's own card (the shell's Accounts.qml,
+	// which works out the app and account for itself); then it opens, signed in already. Anything
+	// else an app sends opens at once, as before.
+	property var signins: ({}) // req → { url, at }
+	property var codeWaits: ({}) // req → { at }: allowed, and a code from Gmail may come for it (awl's Accounts.qml)
+	function accountProviders(): var {
+		try { return JSON.parse(Native.read(Qt.resolvedUrl("../scripts/accounts-providers.json").toString().replace(/^file:\/\//, ""))); } catch (e) { return {}; }
+	}
+	readonly property string accountAnswers: (Native.env("XDG_RUNTIME_DIR") || "/tmp") + "/awl-accounts"
+	function accountFor(url: string): bool {
+		let provs = {}, accounts = [];
+		try { provs = JSON.parse(Native.read(Qt.resolvedUrl("../scripts/accounts-providers.json").toString().replace(/^file:\/\//, ""))); } catch (e) { return false; }
+		try { accounts = JSON.parse(Native.read((Native.env("XDG_DATA_HOME") || Native.env("HOME") + "/.local/share") + "/awl/accounts.json")).accounts ?? []; } catch (e) { return false; }
+		const m = String(url).match(/^(https?):\/\/([^\/?#]+)([^?#]*)/i);
+		if (!m) return false;
+		const host = m[2].toLowerCase().replace(/:\d+$/, ""), path = m[3] || "/", plain = (m[1] + "://" + m[2] + m[3]).toLowerCase().replace(/\/$/, "");
+		for (const key in provs) {
+			const p = provs[key];
+			if (key.startsWith("_") || !accounts.some(a => a.provider === key)) continue;
+			if ((p.device ?? []).some(d => { d = d.toLowerCase().replace(/\/$/, ""); return plain === d || plain.startsWith(d + "/"); })) return true;
+			if ((p.signinHosts ?? []).includes(host) && (p.authorize ?? []).some(a => a.startsWith("*") ? path.includes(a.slice(1)) : path.startsWith(a))) return true;
+		}
+		return false;
+	}
+	function openOutside(url: string): void {
+		if (!url || !accountFor(url)) { if (url) open(url); return; }
+		let req = "";
+		for (let i = 0; i < 24; i++) req += "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)];
+		signins[req] = { url: url, at: Date.now() };
+		signinsChanged();
+		Native.run(["qs", "-c", "awl", "ipc", "call", "accounts", "ask", req, url]);
+		say("Allow this sign-in in awl's card: touch the fingerprint reader.", "", null);
+	}
+	// A sign-in code awl found in your Gmail for a sign-in you allowed: filled in on the service's own
+	// page (its codeHosts), and sent; if no box for it is found, it's shown to copy instead
+	Timer {
+		interval: 700
+		repeat: true
+		running: Object.keys(win.codeWaits).length > 0
+		onTriggered: {
+			const left = {};
+			for (const req in win.codeWaits) {
+				const f = win.accountAnswers + "/" + req + ".code";
+				let got = null;
+				if (Native.exists(f)) { try { got = JSON.parse(Native.read(f)); } catch (e) {} }
+				if (got && /^\d{4,8}$/.test(got.code ?? "")) win.fillCode(got.code, got.provider, 0);
+				else if (Date.now() - win.codeWaits[req].at < 150000) left[req] = win.codeWaits[req];
+			}
+			win.codeWaits = left;
+		}
+	}
+	readonly property string codeScript: `(function (code) {
+		const seen = e => e && e.getClientRects().length > 0 && !e.disabled && !e.readOnly;
+		const inputs = Array.from(document.querySelectorAll('input')).filter(e => seen(e) && /^(text|tel|number|)$/.test(e.type));
+		const set = (e, v) => {
+			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, v);
+			e.dispatchEvent(new Event('input', { bubbles: true }));
+			e.dispatchEvent(new Event('change', { bubbles: true }));
+		};
+		const boxes = inputs.filter(e => e.maxLength === 1);
+		let last = null;
+		if (boxes.length >= code.length) { boxes.slice(0, code.length).forEach((b, i) => set(b, code[i])); last = boxes[code.length - 1]; }
+		else {
+			last = inputs.find(e => e.autocomplete === 'one-time-code')
+				|| inputs.find(e => /otc|otp|code|verif|pin|token/i.test([e.name, e.id, e.placeholder, e.getAttribute('aria-label')].join(' ')));
+			if (!last) return 'none';
+			set(last, code);
+		}
+		if (last.form && last.form.requestSubmit) { setTimeout(() => last.form.requestSubmit(), 400); return 'sent'; }
+		return 'filled';
+	})(%1)`
+	function fillCode(code: string, provider: string, tries: int): void {
+		const hosts = (accountProviders()[provider]?.codeHosts ?? []).map(h => h.toLowerCase());
+		const name = accountProviders()[provider]?.name ?? "the service";
+		const pages = Object.values(win.views).filter(v => {
+			const m = String(v.url).match(/^https:\/\/([^\/?#:]+)/i);
+			return m && hosts.includes(m[1].toLowerCase());
+		});
+		let left = pages.length, done = false;
+		const after = r => {
+			left--;
+			if (r === "sent" || r === "filled") { if (!done) { done = true; win.say(`Filled in the sign-in code ${name} emailed you.`, "", null); } }
+			else if (left <= 0 && !done) {
+				if (tries < 3) codeAgain.createObject(win, { code: code, provider: provider, tries: tries + 1 });
+				else win.say(`Your ${name} sign-in code is ${code}`, "Copy", () => Native.copy(code));
+			}
+		};
+		if (!pages.length) { after("none"); return; }
+		for (const v of pages) v.runJavaScript(codeScript.arg(JSON.stringify(code)), WebEngineScript.ApplicationWorld, after);
+	}
+	Component {
+		id: codeAgain
+		Timer {
+			required property string code
+			required property string provider
+			required property int tries
+			interval: 2500; running: true
+			onTriggered: { win.fillCode(code, provider, tries); destroy(); }
+		}
+	}
+	Timer {
+		interval: 300
+		repeat: true
+		running: Object.keys(win.signins).length > 0
+		onTriggered: {
+			const left = {};
+			for (const req in win.signins) {
+				const h = win.signins[req], f = win.accountAnswers + "/" + req;
+				const word = Native.exists(f) ? Native.read(f).trim() : "";
+				if (word === "yes" || word === "none") win.open(h.url);
+				if (word === "yes") { win.codeWaits[req] = { at: Date.now() }; win.codeWaitsChanged(); }
+				else if (word === "no") win.say("The sign-in wasn't allowed.", "", null);
+				else if (Date.now() - h.at > 100000) win.say("No answer came from awl, so the sign-in didn't open.", "", null);
+				else left[req] = h;
+			}
+			win.signins = left;
+		}
+	}
+	function tabOrder(): var {
+		const w = Fl.ws();
+		const ids = side.pinnedIds.slice();
+		for (const i of side.islandIds) w.tabs.forEach(t => { if (t.island === i && !t.pinned) ids.push(t.id); });
+		return ids.concat(side.looseIds);
+	}
+	function step(d: int): void {
+		const o = tabOrder();
+		const i = o.indexOf(Fl.ws().active);
+		if (o.length) Fl.activate(o[(i + d + o.length) % o.length]);
+	}
+
+	Component.onCompleted: {
+		profile = proto.instance();
+		profile.downloadPath = Native.home + "/Downloads";
+		Native.attach(profile);
+		Fl.load();
+		profile.downloadPath = Fl.saveFolder();
+		Native.run(["mkdir", "-p", win.holding]);
+		// asked where, and Flare closed before it was settled: it stays in the holding folder, listed there
+		for (const e of Fl.st.downloads) if (e.ask) e.ask = false;
+		updateScripts();
+		Qt.callLater(refreshLogins);
+		Native.setLimits(Fl.capMem, Fl.capCpu);
+		if (startUrl) openOutside(startUrl);
+		sync();
+		if (curTab && curTab.kind === "home") Qt.callLater(() => home.focusSearch());
+		// for testing: FLARE_TEST_POP=perf|ads|dark|ext|wall|ws opens that panel
+		const pop = { perf: perfPop, ads: adsPop, dark: darkPop, ext: extPop, wall: wallPop, ws: wsPop }[Native.env("FLARE_TEST_POP")];
+		if (pop) pop === wsPop ? wsPop.start("") : pop.open = true;
+		// for testing: FLARE_TEST_JS runs in the open page once it has loaded (stands in for typing)
+		if (Native.env("FLARE_TEST_JS")) testJs.start();
+	}
+	Timer { id: testJs; interval: 4000; onTriggered: if (win.curView) win.curView.runJavaScript(Native.env("FLARE_TEST_JS")) }
+	// for testing: FLARE_TEST_STEPS="save,page,back,focus" (each 2.5 s apart) stands in for clicks
+	Timer {
+		id: testSteps
+		property var left: Native.env("FLARE_TEST_STEPS").split(",").filter(x => x)
+		interval: 2500; repeat: true; running: left.length > 0
+		onTriggered: {
+			const step = left.shift(); left = left;
+			console.log("test step", step, "keyring:", Native.keyringError || "ok", "logins:", win.logins.length);
+			if (step === "save" && saveBar.p) saveBar.done("save");
+			if (step === "page") Fl.openPage("passwords");
+			if (step === "side") Fl.toSidebar(Fl.ws().active);
+			if (step === "back") Fl.activate("t1");
+			if (step === "focus" && win.curView) win.curView.runJavaScript("u.value=''; p.value=''; u.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));");
+			if (step === "check" && win.curView) win.curView.runJavaScript("u.value + ' / ' + p.value.length", r => console.log("fields now", r));
+			if (step === "fill") console.log("fill menu shows", fillMenu.visible, fillMenu.list.length);
+			if (step === "fill" && fillMenu.list.length) win.fill(win.curView, fillMenu.list[0]);
+		}
+	}
+	// Closed while awl's built-in music is in use: the window goes and its pages stop, but Flare stays
+	// for the music (MusicHost.qml). Otherwise it quits.
+	onClosing: close => {
+		Fl.saveNow();
+		if (!musicHost.inUse) { Qt.quit(); return; }
+		close.accepted = false;
+		win.full = false;
+		win.visible = false;
+		for (const id in win.views) win.views[id].destroy();
+		win.views = {};
+		win.curView = null;
+		music.ytUsed = false;
+		music.spUsed = false;
+	}
+	onVisibleChanged: if (visible) { sync(); if (music.shown) music.use(); }
+	Connections {
+		target: Native
+		function onOpened(url) {
+			const hidden = !win.visible;
+			win.visible = true;
+			win.raise(); win.requestActivate();
+			if (url) win.openOutside(url); else if (!hidden) Fl.newTab("", "home", "");
+			toFront.interval = hidden ? 350 : 60; // a window just shown needs a moment to be there
+			toFront.restart();
+		}
+		function onBlockedChanged() { win.adRev++; }
+		function onExtensionError(m) { win.say(m, "", null); }
+		function onExtensionsChanged() { ext.rev++; }
+		function onLoginsChanged() { win.refreshLogins(); }
+		function onLoginsListed(list) { win.logins = list; }
+	}
+
+	// ---------------------------------------------------------------- keys
+	Shortcut { sequence: "Ctrl+T"; onActivated: { Fl.newTab("", "home", ""); Qt.callLater(() => home.focusSearch()); } }
+	Shortcut { sequence: "Ctrl+W"; onActivated: Fl.closeTab(Fl.ws().active) }
+	Shortcut { sequence: "Ctrl+Shift+T"; onActivated: Fl.reopen() }
+	Shortcut { sequences: ["Ctrl+L", "F6", "Alt+D"]; onActivated: { address.forceActiveFocus(); address.selectAll(); } }
+	Shortcut { sequences: ["Ctrl+R", "F5"]; onActivated: win.curView && win.curView.reload() }
+	Shortcut { sequences: ["Ctrl+Shift+R", "Shift+F5"]; onActivated: win.curView && win.curView.reloadAndBypassCache() }
+	Shortcut { sequence: "Alt+Left"; onActivated: win.curView && win.curView.goBack() }
+	Shortcut { sequence: "Alt+Right"; onActivated: win.curView && win.curView.goForward() }
+	Shortcut { sequence: "Ctrl+Tab"; onActivated: win.step(1) }
+	Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.step(-1) }
+	Shortcut { sequence: "Ctrl+F"; onActivated: find.openIt() }
+	Shortcut { sequence: "Ctrl+B"; onActivated: Fl.set("slim", !Fl.s("slim")) }
+	Shortcut { sequence: "Ctrl+J"; onActivated: Fl.openDownloads() }
+	Shortcut { sequence: "Ctrl+,"; onActivated: Fl.openSettings() }
+	Shortcut { sequence: "Ctrl+M"; onActivated: Fl.set("music", !Fl.s("music")) }
+	function closePanels(): void {
+		for (const p of [perfPop, adsPop, darkPop, extPop, extPage, wallPop, wsPop]) p.open = false;
+		if (Fl.s("music")) Fl.set("music", false); // it keeps playing
+		if (win.curView) win.curView.fillOffer = null;
+	}
+	// a short message at the bottom, with an optional button
+	function say(text: string, actionText: string, action: var): void {
+		toastText.text = text;
+		toast.actionText = actionText;
+		toast.action = action;
+		toast.opacity = 1;
+		toastTimer.restart();
+	}
+	function setScale(v: real): void { Fl.set("uiScale", Math.round(Math.max(0.6, Math.min(2, v)) * 10) / 10); say("Size " + Math.round(Fl.s("uiScale") * 100) + "%", "Reset", () => win.setScale(1)); }
+	function zoomPage(d: real): void { if (win.curView) { win.curView.pageZoom = Math.round(Math.max(0.3, Math.min(3, d ? win.curView.pageZoom + d : 1)) * 10) / 10; say("Page " + Math.round(win.curView.pageZoom * 100) + "%", "", null); } }
+	Shortcut { sequences: ["Ctrl+=", "Ctrl++"]; onActivated: win.setScale(win.k + 0.1) }
+	Shortcut { sequence: "Ctrl+-"; onActivated: win.setScale(win.k - 0.1) }
+	Shortcut { sequence: "Ctrl+0"; onActivated: { win.setScale(1); win.zoomPage(0); } }
+	Shortcut { sequences: ["Ctrl+Shift+=", "Ctrl+Shift++"]; onActivated: win.zoomPage(0.1) }
+	Shortcut { sequences: ["Ctrl+Shift+-", "Ctrl+_"]; onActivated: win.zoomPage(-0.1) }
+	Shortcut { sequence: "F11"; onActivated: win.toggleFull() }
+	function toggleFull(): void { win.visibility = win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen; }
+	// Cover the screen, or back to the size it had (awl_maximize in hyprland.lua)
+	function maximize(): void { Native.run(["hyprctl", "eval", `awl_maximize_pid(${Native.pid})`]); }
+	function splitPick(): void { Native.run(["hyprctl", "eval", `awl_split_pick_pid(${Native.pid})`]); } // maximize held: split screen
+	// Opened from another app (a link in Discord): Hyprland doesn't let a window bring itself
+	// forward, so it's asked to, as awl's dock does: back from minimized, and focused
+	Timer { id: toFront; onTriggered: win.comeForward() }
+	function comeForward(): void {
+		Native.run(["hyprctl", "eval", `for _, window in ipairs(hl.get_windows()) do
+			if window.pid == ${Native.pid} then
+				if window.workspace.name:find("special:minimized", 1, true) then
+					hl.dispatch(hl.dsp.window.move({ workspace = hl.get_active_workspace().id, follow = false, window = "address:" .. window.address }))
+				end
+				hl.dispatch(hl.dsp.focus({ window = "address:" .. window.address }))
+				break
+			end
+		end`]);
+	}
+	// Out of sight until the dock or Alt+Tab brings it back (awl's way of minimizing)
+	function minimize(): void {
+		Native.run(["hyprctl", "eval", `for _, window in ipairs(hl.get_windows()) do
+			if window.pid == ${Native.pid} then
+				hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized-" .. window.address, follow = false, window = "address:" .. window.address }))
+			end
+		end`]);
+	}
+	Repeater {
+		model: 9
+		Item {
+			required property int index
+			Shortcut { sequence: "Ctrl+" + (index + 1); onActivated: { const w = Fl.st.workspaces[index]; if (w) Fl.switchWs(w.id); } }
+		}
+	}
+	Shortcut {
+		sequence: "Esc"
+		onActivated: {
+			for (const p of [perfPop, adsPop, darkPop, extPop, wallPop, wsPop, extPage]) if (p.open) { p.open = false; return; }
+			if (find.visible) { find.close(); return; }
+			if (win.full && win.curView) { win.curView.triggerWebAction(WebEngineView.ExitFullScreen); return; }
+			if (win.curView && win.curView.loading) win.curView.stop();
+		}
+	}
+
+	component FSlider: Slider {
+		id: sl
+		background: Rectangle {
+			x: sl.leftPadding; y: sl.topPadding + sl.availableHeight / 2 - 2
+			width: sl.availableWidth; height: 4; radius: 2
+			color: Fl.raised
+			Rectangle { width: sl.visualPosition * parent.width; height: 4; radius: 2; color: Fl.accent }
+		}
+		handle: Rectangle {
+			x: sl.leftPadding + sl.visualPosition * (sl.availableWidth - width)
+			y: sl.topPadding + sl.availableHeight / 2 - 8
+			width: 16; height: 16; radius: 8
+			color: "white"
+		}
+	}
+	component Meter: Column {
+		property string name
+		property string value
+		property real part: 0
+		width: parent.width
+		spacing: 6
+		Item {
+			width: parent.width; height: 16
+			FText { text: parent.parent.name; kind: "small"; color: Fl.text }
+			FText { anchors.right: parent.right; text: parent.parent.value; kind: "small" }
+		}
+		Rectangle {
+			width: parent.width; height: 6; radius: 3; color: Fl.raised
+			Rectangle { height: 6; radius: 3; color: Fl.accent; width: parent.width * Math.max(0.02, Math.min(1, parent.parent.part)) }
+		}
+	}
+	component TopPop: Pop {
+		box.x: width - box.width - 14
+		box.y: 60
+	}
+
+	// Everything you see, drawn at the size picked with Ctrl+plus / Ctrl+minus
+	Item {
+	id: ui
+	width: win.width / win.k
+	height: win.height / win.k
+	scale: win.k
+	transformOrigin: Item.TopLeft
+
+	// ---------------------------------------------------------------- top bar
+	Item {
+		id: topBar
+		visible: !win.full
+		width: parent.width
+		height: 60
+		// the empty parts of the bar: drag to move the window, double-click for full screen
+		MouseArea {
+			anchors.fill: parent
+			property point start
+			onPressed: m => start = Qt.point(m.x, m.y)
+			onPositionChanged: m => { if (pressed && Math.abs(m.x - start.x) + Math.abs(m.y - start.y) > 6) win.startSystemMove(); }
+			onDoubleClicked: win.maximize()
+		}
+		Row {
+			id: nav
+			x: 12
+			anchors.verticalCenter: parent.verticalCenter
+			spacing: 2
+			Btn { icon: "back"; tip: "Back (Alt+←)"; tint: win.curView && win.curView.canGoBack ? Fl.text : Fl.dim; onClicked: win.curView && win.curView.goBack() }
+			Btn { icon: "forward"; tip: "Forward (Alt+→)"; tint: win.curView && win.curView.canGoForward ? Fl.text : Fl.dim; onClicked: win.curView && win.curView.goForward() }
+			Btn {
+				icon: win.curView && win.curView.loading ? "stop" : "reload"
+				iconSize: 17
+				tip: win.curView && win.curView.loading ? "Stop" : "Reload (Ctrl+R)"
+				tint: win.curView ? Fl.text : Fl.dim
+				onClicked: if (win.curView) win.curView.loading ? win.curView.stop() : win.curView.reload()
+			}
+		}
+		Row {
+			id: tools
+			anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+			spacing: 4
+			Btn {
+				visible: !win.narrow
+				icon: "gauge"; iconSize: 19
+				on: Fl.levelIndex !== 4
+				plate: perfPop.open
+				tip: "Performance limits: " + Fl.levels[Fl.levelIndex].name + (Fl.gaming && Fl.s("level") !== Fl.levelIndex ? " (game mode)" : "")
+				onClicked: perfPop.open = !perfPop.open
+			}
+			Btn { visible: !win.narrow; icon: "puzzle"; iconSize: 19; plate: extPop.open; on: extPop.open; tip: "Extensions"; onClicked: extPop.open = !extPop.open }
+			Btn { visible: !win.narrow; icon: "key"; iconSize: 19; tip: "Passwords"; onClicked: Fl.openPage("passwords") }
+			Rectangle { width: 1; height: 22; color: Fl.line; anchors.verticalCenter: parent.verticalCenter }
+			Btn { icon: "minimize"; iconSize: 16; tint: Fl.muted; tip: "Minimize"; onClicked: win.minimize() }
+			Btn { icon: "expand"; iconSize: 16; tint: Fl.muted; tip: "Cover the screen, or back · hold for split screen"; holdable: true; onClicked: win.maximize(); onHeld: win.splitPick() }
+			Btn { icon: "close"; iconSize: 15; tint: Fl.muted; tip: "Close"; onClicked: win.close() }
+		}
+		Rectangle {
+			id: bar
+			readonly property real room: tools.x - (nav.x + nav.width) - 40
+			width: Math.min(680, room)
+			x: Math.max(nav.x + nav.width + 20, (parent.width - width) / 2)
+			anchors.verticalCenter: parent.verticalCenter
+			height: 40
+			radius: 20
+			color: Fl.panel
+			border.width: 1
+			border.color: address.activeFocus ? Qt.alpha(Fl.accent, 0.6) : Fl.line
+			Ico { id: lens; x: 16; anchors.verticalCenter: parent.verticalCenter; d: Fl.icons.search; size: 15; color: Fl.muted }
+			TextInput {
+				id: address
+				anchors { left: lens.right; leftMargin: 10; right: siteTools.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
+				color: Fl.text
+				font.pixelSize: 14
+				clip: true
+				selectByMouse: true
+				selectionColor: Qt.alpha(Fl.accent, 0.4)
+				horizontalAlignment: activeFocus ? TextInput.AlignLeft : TextInput.AlignHCenter
+				readonly property string shown: {
+					const t = win.curTab;
+					if (!t || t.kind === "home") return "";
+					if (t.kind !== "web") return "flare://" + t.kind;
+					return win.curUrl.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+				}
+				text: activeFocus ? text : shown
+				onActiveFocusChanged: { sugg.typed = ""; if (activeFocus) { text = win.curTab && win.curTab.kind === "web" ? win.curUrl : ""; selectAll(); } }
+				onTextEdited: sugg.ask(text)
+				onAccepted: { const pick = sugg.chosen(); const u = pick ? pick.url : Fl.toUrl(text); focus = false; win.go(u); }
+				Keys.onEscapePressed: { if (sugg.shown) { sugg.typed = ""; return; } focus = false; if (win.curView) win.curView.forceActiveFocus(); }
+				Keys.onDownPressed: sugg.move(1)
+				Keys.onUpPressed: sugg.move(-1)
+				Text {
+					visible: !address.text
+					anchors.fill: parent
+					verticalAlignment: Text.AlignVCenter
+					horizontalAlignment: address.activeFocus ? Text.AlignLeft : Text.AlignHCenter
+					text: "Search or type an address"
+					color: Fl.muted
+					font.pixelSize: 14
+				}
+			}
+			Row {
+				id: siteTools
+				anchors { right: parent.right; rightMargin: 5; verticalCenter: parent.verticalCenter }
+				spacing: 2
+				// on a Chrome Web Store page: install the extension here
+				Rectangle {
+					readonly property string storeId: { const m = /chromewebstore\.google\.com\/detail\/(?:[^\/]+\/)?([a-p]{32})/.exec(win.curUrl); return m ? m[1] : ""; }
+					visible: storeId !== ""
+					anchors.verticalCenter: parent.verticalCenter
+					width: addT.width + 22; height: 28; radius: 14
+					color: addHit.containsMouse ? "#ff9d5c" : Fl.accent
+					Text { id: addT; anchors.centerIn: parent; text: "Add to Flare"; color: Fl.accentInk; font.pixelSize: 12; font.weight: Font.Bold }
+					MouseArea { id: addHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { Native.installFromStore(parent.storeId); win.say("Adding the extension…", "", null); } }
+				}
+				Btn {
+					width: 30; height: 30; iconSize: 16; icon: "shield"
+					readonly property int n: { win.adRev; return win.curView ? Native.blockedOn(Fl.rawHost(win.curUrl)) : 0; }
+					readonly property bool allowed: { Fl.rev; return Fl.s("allowAds").includes(Fl.host(win.curUrl)); }
+					on: Fl.s("ads") && !allowed
+					plate: adsPop.open
+					tip: !Fl.s("ads") ? "Ad blocker is off" : allowed ? "Ads allowed on this site" : n + (n === 1 ? " ad or tracker blocked" : " ads and trackers blocked")
+					onClicked: adsPop.open = !adsPop.open
+					Rectangle {
+						visible: parent.on && parent.n > 0
+						anchors { right: parent.right; top: parent.top; rightMargin: -2; topMargin: -1 }
+						width: Math.max(14, cnt.width + 6); height: 14; radius: 7
+						color: Fl.accent
+						Text { id: cnt; anchors.centerIn: parent; text: parent.parent.n > 99 ? "99+" : parent.parent.n; color: Fl.accentInk; font.pixelSize: 9; font.weight: Font.Bold }
+					}
+				}
+				Btn {
+					width: 30; height: 30; iconSize: 15; icon: "moon"
+					on: Fl.darkFor(win.curUrl)
+					plate: darkPop.open
+					tip: on ? "Force dark is on here" : "Force dark is off here"
+					onClicked: darkPop.open = !darkPop.open
+				}
+			}
+			Rectangle {
+				anchors { left: parent.left; bottom: parent.bottom; leftMargin: 18; bottomMargin: 1 }
+				height: 2; radius: 1
+				width: (parent.width - 36) * ((win.curView ? win.curView.loadProgress : 100) / 100)
+				visible: win.curView ? win.curView.loading : false
+				color: Fl.accent
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------- body
+	Item {
+		id: body
+		anchors { left: parent.left; right: parent.right; bottom: parent.bottom; top: win.full ? parent.top : topBar.bottom }
+		Sidebar {
+			id: side
+			visible: !win.full
+			narrow: win.narrow
+			anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+			music: music
+			onNewWorkspace: wsPop.start("")
+			onEditWorkspace: id => wsPop.start(id)
+		}
+		// over the page, not beside it (z), so the page keeps its whole width
+		// What plays, for the desktop's media controls
+		MediaWatch { id: mediaWatch; window: win; music: music; host: musicHost }
+		// awl's built-in Spotify and YouTube Music (a window of its own, laid over awl's panel)
+		MusicHost {
+			id: musicHost
+			profile: win.profile
+			browser: win
+			onBackToFlare: v => win.takeBack(v)
+			playing: mediaWatch.last ? mediaWatch.last.playing === true : false
+		}
+		MusicPanel {
+			id: music
+			z: 4
+			visible: shown && !win.full
+			profile: win.profile
+			room: pageArea.width
+			anchors { left: side.right; leftMargin: 4; top: parent.top; bottom: parent.bottom; topMargin: 12; bottomMargin: 12 }
+		}
+		Item {
+			id: pageArea
+			anchors { left: win.full ? parent.left : side.right; right: parent.right; top: parent.top; bottom: parent.bottom; margins: win.full ? 0 : 12; leftMargin: win.full ? 0 : 4 }
+			Item {
+				id: pages
+				anchors.fill: parent
+				visible: win.curTab && win.curTab.kind === "web"
+			}
+			// A click on the page closes whatever is open over it (panels, the music panel, the saved
+			// logins menu), then goes on to the page.
+			MouseArea {
+				anchors.fill: parent
+				z: 1 // under the bars and menus drawn over the page, which take their own clicks
+				acceptedButtons: Qt.AllButtons
+				onPressed: m => { win.closePanels(); m.accepted = false; }
+			}
+			// round the page's corners into the window
+			Rectangle {
+				visible: pages.visible && !win.full
+				anchors { fill: parent; margins: -8 }
+				radius: 22
+				color: "transparent"
+				border.width: 8
+				border.color: Fl.bg
+			}
+			HomePage {
+				id: home
+				anchors.fill: parent
+				visible: win.curTab && win.curTab.kind === "home"
+				onGo: url => win.go(url)
+				onPickWallpaper: wallPop.open = !wallPop.open
+			}
+			DownloadsPage {
+				anchors.fill: parent
+				visible: win.curTab && win.curTab.kind === "downloads"
+				live: win.live
+				tick: win.dlTick
+			}
+
+			SettingsPage {
+				anchors.fill: parent
+				visible: win.curTab && win.curTab.kind === "settings"
+				onAdsSwitched: win.updateScripts()
+			}
+			PasswordsPage {
+				anchors.fill: parent
+				visible: win.curTab && win.curTab.kind === "passwords"
+				logins: win.logins
+				onChanged: win.refreshLogins()
+			}
+
+			// after signing in: save the password?
+			Rectangle {
+				id: saveBar
+				readonly property var p: win.curView ? win.curView.pendingSave : null
+				visible: !!p
+				anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 14 }
+				width: Math.min(parent.width - 40, saveRow.width + 32)
+				height: 52
+				radius: 14
+				color: Fl.panel
+				border.width: 1
+				border.color: Qt.rgba(1, 1, 1, 0.12)
+				z: 5
+				function done(how: string): void {
+					const q = p;
+					win.curView.pendingSave = null;
+					if (how === "save") Native.saveLogin(q.host, q.user, q.pass, Fl.ask(ok => ok
+						? win.say("Password saved for " + q.host, "Passwords", () => Fl.openPage("passwords"))
+						: win.say("Couldn't save: the keyring isn't answering", "", null)));
+					if (how === "never") Fl.toggleIn("neverSave", q.host);
+				}
+				Row {
+					id: saveRow
+					anchors.centerIn: parent
+					spacing: 10
+					Ico { anchors.verticalCenter: parent.verticalCenter; d: Fl.icons.key; size: 18; color: Fl.accent }
+					Text {
+						anchors.verticalCenter: parent.verticalCenter
+						text: saveBar.p ? (saveBar.p.update ? "Update the saved password for " : "Save the password for ") + "<b>" + (saveBar.p.user || "this login") + "</b> on " + saveBar.p.host + "?" : ""
+						textFormat: Text.StyledText
+						color: Fl.text
+						font.pixelSize: 13
+					}
+					Pill { anchors.verticalCenter: parent.verticalCenter; text: "Never here"; visible: saveBar.p && !saveBar.p.update; onClicked: saveBar.done("never") }
+					Pill { anchors.verticalCenter: parent.verticalCenter; text: "Not now"; onClicked: saveBar.done("no") }
+					Pill { anchors.verticalCenter: parent.verticalCenter; text: saveBar.p && saveBar.p.update ? "Update" : "Save"; primary: true; onClicked: saveBar.done("save") }
+				}
+			}
+
+			// a login field got focus: your saved logins for this site
+			Rectangle {
+				id: fillMenu
+				readonly property var o: win.curView ? win.curView.fillOffer : null
+				readonly property real z0: win.curView ? win.curView.pageZoom : 1
+				readonly property var list: o ? win.loginsFor(o.host) : []
+				property bool hovered: fillHover.hovered
+				visible: !!o && list.length > 0
+				x: o ? Math.max(4, Math.min(parent.width - width - 4, o.x * z0)) : 0
+				y: o ? Math.min(parent.height - height - 4, (o.y + o.h) * z0 + 6) : 0
+				width: 280
+				height: fillCol.height + 12
+				radius: 12
+				color: Fl.panel
+				border.width: 1
+				border.color: Qt.rgba(1, 1, 1, 0.12)
+				z: 6
+				HoverHandler { id: fillHover }
+				Column {
+					id: fillCol
+					x: 6; y: 6
+					width: parent.width - 12
+					Text { text: "Saved logins"; color: Fl.muted; font.pixelSize: 11; leftPadding: 8; topPadding: 2; bottomPadding: 4 }
+					Repeater {
+						model: fillMenu.list
+						Rectangle {
+							required property var modelData
+							width: fillCol.width; height: 36; radius: 8
+							color: pick.containsMouse ? Fl.raised : "transparent"
+							Ico { x: 9; anchors.verticalCenter: parent.verticalCenter; d: Fl.icons.key; size: 15; color: Fl.accent }
+							Text { x: 34; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 42; elide: Text.ElideRight; text: parent.modelData.user || "(no user name)"; color: Fl.text; font.pixelSize: 13 }
+							MouseArea { id: pick; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.fill(win.curView, parent.modelData) }
+						}
+					}
+					Rectangle { width: fillCol.width; height: 1; color: Fl.line }
+					Rectangle {
+						width: fillCol.width; height: 32; radius: 8
+						color: manage.containsMouse ? Fl.raised : "transparent"
+						Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Manage passwords"; color: Fl.muted; font.pixelSize: 12 }
+						MouseArea { id: manage; anchors.fill: parent; hoverEnabled: true; onClicked: { win.curView.fillOffer = null; Fl.openPage("passwords"); } }
+					}
+				}
+			}
+
+			// a site asks for the camera, microphone, location...
+			Rectangle {
+				id: ask
+				readonly property var p: win.curView ? win.curView.pendingPerm : null
+				visible: p !== null && p !== undefined
+				anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 14 }
+				width: Math.min(parent.width - 40, askRow.width + 32)
+				height: 52
+				radius: 14
+				color: Fl.panel
+				border.width: 1
+				border.color: Qt.rgba(1, 1, 1, 0.12)
+				function what(t: var): string {
+					const P = WebEnginePermission.PermissionType;
+					const names = {};
+					try {
+						names[P.MediaAudioCapture] = "use your microphone";
+						names[P.MediaVideoCapture] = "use your camera";
+						names[P.MediaAudioVideoCapture] = "use your camera and microphone";
+						names[P.DesktopVideoCapture] = "see your screen";
+						names[P.DesktopAudioVideoCapture] = "see and hear your screen";
+						names[P.Geolocation] = "know your location";
+						names[P.Notifications] = "show notifications";
+						names[P.ClipboardReadWrite] = "read your clipboard";
+						names[P.MouseLock] = "lock your mouse pointer";
+						names[P.LocalFontsAccess] = "see your fonts";
+					} catch (e) {}
+					return names[t] || "use something on your computer";
+				}
+				function done(yes: bool): void { yes ? p.grant() : p.deny(); win.curView.pendingPerm = null; }
+				Row {
+					id: askRow
+					anchors.centerIn: parent
+					spacing: 12
+					Text {
+						anchors.verticalCenter: parent.verticalCenter
+						text: ask.p ? "<b>" + Fl.host(ask.p.origin.toString()) + "</b> wants to " + ask.what(ask.p.permissionType) : ""
+						textFormat: Text.StyledText
+						color: Fl.text
+						font.pixelSize: 13
+					}
+					Pill { anchors.verticalCenter: parent.verticalCenter; text: "Block"; onClicked: ask.done(false) }
+					Pill { anchors.verticalCenter: parent.verticalCenter; text: "Allow"; primary: true; onClicked: ask.done(true) }
+				}
+			}
+
+			// find in page
+			Rectangle {
+				id: find
+				visible: false
+				anchors { right: parent.right; top: parent.top; margins: 12 }
+				width: 320; height: 44; radius: 12
+				color: Fl.panel
+				border.width: 1
+				border.color: Qt.rgba(1, 1, 1, 0.12)
+				function openIt(): void { if (!win.curView) return; visible = true; findIn.forceActiveFocus(); findIn.selectAll(); }
+				function close(): void { if (!visible) return; visible = false; if (win.curView) win.curView.findText(""); }
+				TextInput {
+					id: findIn
+					anchors { left: parent.left; leftMargin: 14; right: findTools.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
+					color: Fl.text; font.pixelSize: 13; clip: true; selectByMouse: true
+					onTextChanged: if (win.curView) win.curView.findText(text)
+					Keys.onReturnPressed: e => win.curView && win.curView.findText(text, e.modifiers & Qt.ShiftModifier ? WebEngineView.FindBackward : 0)
+					Keys.onEscapePressed: find.close()
+					Text { visible: !findIn.text; text: "Find in page"; color: Fl.muted; font.pixelSize: 13 }
+				}
+				Row {
+					id: findTools
+					anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+					Text { anchors.verticalCenter: parent.verticalCenter; visible: findIn.text !== ""; text: win.curView ? (win.curView.found ? win.curView.foundAt + "/" + win.curView.found : "0") : ""; color: Fl.muted; font.pixelSize: 12; rightPadding: 4 }
+					Btn { width: 30; height: 30; icon: "up"; iconSize: 14; onClicked: win.curView.findText(findIn.text, WebEngineView.FindBackward) }
+					Btn { width: 30; height: 30; icon: "down"; iconSize: 14; onClicked: win.curView.findText(findIn.text) }
+					Btn { width: 30; height: 30; icon: "close"; iconSize: 12; onClicked: find.close() }
+				}
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------- toast
+	Rectangle {
+		id: toast
+		property var action: null
+		property string actionText
+		visible: opacity > 0
+		opacity: 0
+		Behavior on opacity { NumberAnimation { duration: 150 } }
+		anchors { horizontalCenter: body.horizontalCenter; bottom: parent.bottom; bottomMargin: 22 }
+		width: toastRow.width + 28
+		height: 42
+		radius: 14
+		color: Fl.raised
+		border.width: 1
+		border.color: Qt.rgba(1, 1, 1, 0.1)
+		z: 60
+		Row {
+			id: toastRow
+			anchors.centerIn: parent
+			spacing: 12
+			Text { id: toastText; anchors.verticalCenter: parent.verticalCenter; color: Fl.text; font.pixelSize: 13 }
+			Text {
+				visible: toast.action !== null
+				anchors.verticalCenter: parent.verticalCenter
+				text: toast.actionText
+				color: "#ffb380"
+				font.pixelSize: 13
+				font.weight: Font.DemiBold
+				MouseArea { anchors { fill: parent; margins: -8 } cursorShape: Qt.PointingHandCursor; onClicked: { if (toast.action) toast.action(); toast.opacity = 0; } }
+			}
+		}
+		Timer { id: toastTimer; interval: 4500; onTriggered: toast.opacity = 0 }
+	}
+
+	// ---------------------------------------------------------------- suggestions while typing in the address bar
+	// Sites you visit often that match, then DuckDuckGo's suggestions for what's typed (what a search
+	// there would be sent anyway). Up and Down pick one, Enter or a click opens it.
+	Rectangle {
+		id: sugg
+		property string typed: ""   // what was typed, while suggestions are wanted
+		property var remote: []
+		property int index: -1      // the one picked with the arrows; -1: what's typed
+		property int asked: 0
+		readonly property var items: {
+			const q = typed.trim().toLowerCase();
+			if (!q) return [];
+			const out = [{ kind: Fl.toUrl(typed).startsWith("https://duckduckgo.com/?q=") ? "search" : "go", text: typed.trim(), url: Fl.toUrl(typed) }];
+			const sites = Object.keys(Fl.st.top).map(h => Object.assign({ host: h }, Fl.st.top[h]))
+				.filter(e => e.host.includes(q) || String(e.title || "").toLowerCase().includes(q))
+				.sort((a, b) => (b.host.startsWith(q) - a.host.startsWith(q)) || b.n - a.n).slice(0, 3);
+			for (const e of sites) out.push({ kind: "site", text: e.title && e.title !== e.host ? e.title : e.host, extra: e.host, url: e.url });
+			for (const r of remote) if (r.toLowerCase() !== q) out.push({ kind: "search", text: r, url: "https://duckduckgo.com/?q=" + encodeURIComponent(r) });
+			return out.slice(0, 9);
+		}
+		readonly property bool shown: address.activeFocus && items.length > 1
+		function ask(text: string): void {
+			typed = text;
+			index = -1;
+			remote = [];
+			later.restart();
+		}
+		function move(by: int): void { if (shown) index = Math.max(-1, Math.min(items.length - 1, index + by)); }
+		function chosen(): var { const it = shown && index > 0 ? items[index] : null; typed = ""; return it; }
+		Timer {
+			id: later
+			interval: 120 // not for every key while typing fast
+			onTriggered: {
+				const q = sugg.typed.trim();
+				if (!q || /^[a-z]+:\/\//i.test(q)) return;
+				const n = ++sugg.asked, x = new XMLHttpRequest();
+				x.onreadystatechange = () => {
+					if (x.readyState !== XMLHttpRequest.DONE || n !== sugg.asked || x.status !== 200) return;
+					try { const a = JSON.parse(x.responseText); sugg.remote = (Array.isArray(a[1]) ? a[1] : a.map(e => e.phrase)).filter(t => typeof t === "string").slice(0, 6); } catch (e) {}
+				};
+				x.open("GET", "https://duckduckgo.com/ac/?type=list&q=" + encodeURIComponent(q));
+				x.send();
+			}
+		}
+		visible: shown
+		z: 60
+		x: bar.x
+		y: topBar.height - 6
+		width: bar.width
+		height: list.height + 12
+		radius: 16
+		color: Fl.panel
+		border.width: 1
+		border.color: Qt.rgba(1, 1, 1, 0.1)
+		Column {
+			id: list
+			x: 6; y: 6
+			width: parent.width - 12
+			Repeater {
+				model: sugg.items
+				Rectangle {
+					id: row
+					required property var modelData
+					required property int index
+					width: list.width
+					height: 36
+					radius: 10
+					color: (sugg.index === index || (sugg.index < 0 && index === 0)) ? Qt.alpha(Fl.accent, 0.18) : rowHit.containsMouse ? Qt.rgba(1, 1, 1, 0.06) : "transparent"
+					Ico {
+						id: rowIco
+						x: 12; anchors.verticalCenter: parent.verticalCenter
+						d: row.modelData.kind === "search" ? Fl.icons.search : Fl.icons.globe ?? Fl.icons.search
+						size: 14
+						color: Fl.muted
+					}
+					Text {
+						anchors { left: rowIco.right; leftMargin: 10; right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+						text: row.modelData.text + (row.modelData.extra ? "  <font color='" + Fl.muted + "'>" + row.modelData.extra + "</font>" : "")
+							+ (row.index === 0 ? "  <font color='" + Fl.muted + "'>" + (row.modelData.kind === "go" ? "— go there" : "— search") + "</font>" : "")
+						textFormat: Text.StyledText
+						elide: Text.ElideRight
+						color: Fl.text
+						font.pixelSize: 14
+					}
+					MouseArea {
+						id: rowHit
+						anchors.fill: parent
+						hoverEnabled: true
+						cursorShape: Qt.PointingHandCursor
+						onClicked: { const u = row.modelData.url; sugg.typed = ""; address.focus = false; win.go(u); }
+					}
+				}
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------- panels
+	TopPop {
+		id: perfPop
+		property int used: -1
+		Timer { interval: 2000; repeat: true; running: perfPop.open; triggeredOnStart: true; onTriggered: perfPop.used = Native.memoryMB() }
+		Item {
+			width: parent.width; height: 22
+			FText { text: "Performance limits"; kind: "title" }
+			FText { anchors { right: parent.right; verticalCenter: parent.verticalCenter } kind: "small"; text: Fl.levels[Fl.levelIndex].name + (Fl.gaming && Fl.s("level") !== Fl.levelIndex ? " · game mode" : "") }
+		}
+		Grid {
+			width: parent.width
+			columns: 3
+			spacing: 4
+			Repeater {
+				model: Fl.levels
+				Pill {
+					required property var modelData
+					required property int index
+					width: (parent.width - 8) / 3
+					text: modelData.name
+					on: Fl.levelIndex === index
+					onClicked: Fl.set("level", index)
+				}
+			}
+		}
+		Column {
+			visible: Fl.levelIndex === 5
+			width: parent.width
+			spacing: 4
+			FText { kind: "small"; text: "Memory: " + (Fl.s("customMem") >= 16384 ? "no cap" : (Fl.s("customMem") / 1024).toFixed(1) + " GB") }
+			FSlider { width: parent.width; from: 512; to: 16384; stepSize: 256; value: Fl.s("customMem"); onMoved: Fl.set("customMem", value >= 16384 ? 0 : value) }
+			FText { kind: "small"; text: "Processor: " + (Fl.s("customCpu") >= 100 ? "no cap" : Fl.s("customCpu") + "%") }
+			FSlider { width: parent.width; from: 5; to: 100; stepSize: 5; value: Fl.s("customCpu"); onMoved: Fl.set("customCpu", value >= 100 ? 0 : value) }
+		}
+		Meter {
+			name: "Memory"
+			value: (perfPop.used >= 0 ? (perfPop.used / 1024).toFixed(1) + " GB used" : "") + (Fl.capMem > 0 ? " of " + (Fl.capMem / 1024).toFixed(1) + " GB" : " · no cap")
+			part: Fl.capMem > 0 ? perfPop.used / Fl.capMem : perfPop.used / 16384
+		}
+		Meter { name: "Processor"; value: Fl.capCpu > 0 ? "Up to " + Fl.capCpu + "% of the computer" : "No cap"; part: Fl.capCpu > 0 ? Fl.capCpu / 100 : 1 }
+		Rectangle {
+			width: parent.width
+			height: gameCol.height + 24
+			radius: 12
+			color: Fl.panel2
+			Column {
+				id: gameCol
+				x: 12; y: 12
+				width: parent.width - 24
+				spacing: 8
+				FText { text: "When awl's game mode is on"; font.weight: Font.DemiBold }
+				Row {
+					spacing: 6
+					Pill { text: "Lowest"; on: Fl.s("gameLevel") === 0; onClicked: Fl.set("gameLevel", 0) }
+					Pill { text: "Low"; on: Fl.s("gameLevel") === 1; onClicked: Fl.set("gameLevel", 1) }
+				}
+				FText { width: parent.width; kind: "small"; text: Fl.gaming ? "Game mode is on now (Super+G)." : "Game mode is off. Super+G turns it on." }
+			}
+		}
+		FText { visible: !Native.scoped; width: parent.width; kind: "small"; color: "#ffb380"; text: "Limits can't be set: Flare isn't running in a systemd scope of its own." }
+	}
+
+	TopPop {
+		id: adsPop
+		readonly property string site: Fl.host(win.curUrl)
+		Item {
+			width: parent.width; height: 26
+			FText { anchors.verticalCenter: parent.verticalCenter; text: "Ad blocker"; kind: "title" }
+			Toggle { anchors.right: parent.right; on: Fl.s("ads"); onToggled: { Fl.set("ads", !Fl.s("ads")); win.updateScripts(); } }
+		}
+		Row {
+			width: parent.width
+			spacing: 8
+			Repeater {
+				model: [
+					{ n: (win.adRev, win.curView ? Native.blockedOn(Fl.rawHost(win.curUrl)) : 0), what: "on this page" },
+					{ n: (win.adRev, Native.blockedTotal), what: "since Flare opened" }
+				]
+				Rectangle {
+					required property var modelData
+					width: (parent.width - 8) / 2; height: 70; radius: 12; color: Fl.panel2
+					Column {
+						x: 12; anchors.verticalCenter: parent.verticalCenter
+						Text { text: parent.parent.modelData.n; color: Fl.text; font.pixelSize: 24; font.weight: Font.Bold }
+						FText { text: parent.parent.modelData.what; kind: "small" }
+					}
+				}
+			}
+		}
+		FText { width: parent.width; kind: "small"; text: "Ads and trackers are stopped before they load; boxes they leave are hidden. Video ads inside sites like YouTube aren't caught yet." }
+		Pill {
+			visible: adsPop.site !== ""
+			width: parent.width
+			readonly property bool allowed: { Fl.rev; return Fl.s("allowAds").includes(adsPop.site); }
+			text: allowed ? "Block ads on " + adsPop.site + " again" : "Allow ads on " + adsPop.site
+			onClicked: { Fl.toggleIn("allowAds", adsPop.site); win.updateScripts(); if (win.curView) win.curView.reload(); }
+		}
+	}
+
+	TopPop {
+		id: darkPop
+		readonly property string site: Fl.host(win.curUrl)
+		Item {
+			width: parent.width; height: 26
+			FText { anchors.verticalCenter: parent.verticalCenter; text: "Force dark"; kind: "title" }
+			Toggle { anchors.right: parent.right; on: Fl.s("dark"); onToggled: Fl.set("dark", !Fl.s("dark")) }
+		}
+		FText { width: parent.width; kind: "small"; text: "Light pages are shown dark: only brightness flips, colours keep their hue, and photos and videos are left alone." }
+		Pill {
+			visible: darkPop.site !== "" && Fl.s("dark")
+			width: parent.width
+			readonly property bool off: { Fl.rev; return Fl.s("darkOff").includes(darkPop.site); }
+			text: off ? "Use force dark on " + darkPop.site : "Never on " + darkPop.site
+			onClicked: { Fl.toggleIn("darkOff", darkPop.site); if (win.curView) win.curView.reload(); }
+		}
+	}
+
+	QtObject { id: ext; property int rev: 0 }
+	TopPop {
+		id: extPop
+		readonly property var list: { ext.rev; return open ? Native.extensions() : []; }
+		FText { text: "Extensions"; kind: "title" }
+		FText { visible: extPop.list.length === 0; width: parent.width; kind: "small"; text: "None yet. Open the Chrome Web Store, go to an extension and press Add to Flare in the address bar." }
+		Repeater {
+			model: extPop.list
+			Item {
+				required property var modelData
+				width: parent.width
+				height: 40
+				Rectangle {
+					id: eTile
+					width: 32; height: 32; radius: 8
+					anchors.verticalCenter: parent.verticalCenter
+					color: Fl.pastels[Math.abs((parent.modelData.name || "?").charCodeAt(0)) % Fl.pastels.length]
+					Text { anchors.centerIn: parent; text: (parent.parent.modelData.name || "?").charAt(0); color: "#14121c"; font.weight: Font.Bold }
+				}
+				Column {
+					anchors { left: eTile.right; leftMargin: 10; right: eTools.left; rightMargin: 6; verticalCenter: parent.verticalCenter }
+					Text { width: parent.width; elide: Text.ElideRight; text: parent.parent.modelData.name; color: Fl.text; font.pixelSize: 13; font.weight: Font.DemiBold }
+					Text { width: parent.width; elide: Text.ElideRight; text: parent.parent.modelData.error || parent.parent.modelData.about; color: parent.parent.modelData.error ? "#ffb380" : Fl.muted; font.pixelSize: 11 }
+				}
+				Row {
+					id: eTools
+					anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+					spacing: 2
+					Btn {
+						visible: parent.parent.modelData.popup.toString() !== "" && parent.parent.modelData.enabled
+						width: 30; height: 30; icon: "open"; iconSize: 14; tint: Fl.muted; tip: "Open"
+						onClicked: { extPage.url = parent.parent.modelData.popup; extPage.open = true; extPop.open = false; }
+					}
+					Btn { width: 30; height: 30; icon: "trash"; iconSize: 14; tint: Fl.muted; tip: "Remove"; onClicked: Native.removeExtension(parent.parent.modelData.id) }
+					Toggle { anchors.verticalCenter: parent.verticalCenter; on: parent.parent.modelData.enabled; onToggled: Native.setExtensionEnabled(parent.parent.modelData.id, !on) }
+				}
+			}
+		}
+		Flow {
+			width: parent.width
+			spacing: 6
+			Pill { text: "Chrome Web Store"; primary: true; onClicked: { extPop.open = false; win.open("https://chromewebstore.google.com/"); } }
+			Pill { text: "From a file…"; onClicked: extFile.open() }
+			Pill { text: "From a folder…"; onClicked: extFolder.open() }
+		}
+	}
+	FileDialog {
+		id: extFile
+		title: "Add an extension"
+		nameFilters: ["Extensions (*.crx *.zip)"]
+		onAccepted: Native.installExtension(selectedFile.toString())
+	}
+	FolderDialog {
+		id: extFolder
+		title: "Add an unpacked extension"
+		onAccepted: Native.installExtension(selectedFolder.toString())
+	}
+	TopPop {
+		id: extPage
+		property url url
+		boxWidth: 380
+		Rectangle {
+			width: parent.width; height: 480; radius: 10; color: "white"; clip: true
+			Loader {
+				anchors.fill: parent
+				active: extPage.open
+				sourceComponent: WebEngineView { profile: win.profile; url: extPage.url }
+			}
+		}
+	}
+
+	Pop {
+		id: wallPop
+		box.x: width - box.width - 28
+		box.y: height - box.height - 70
+		FText { text: "Wallpaper"; kind: "title" }
+		Grid {
+			width: parent.width
+			columns: 3
+			spacing: 8
+			Repeater {
+				model: [{ id: "desktop", name: "Desktop" }, { id: "own", name: "Your image" }].concat(Fl.scenes)
+				Rectangle {
+					id: wt
+					required property var modelData
+					width: (parent.width - 16) / 3
+					height: width * 0.62 + 24
+					radius: 11
+					color: Fl.panel2
+					border.width: 2
+					border.color: Fl.s("wall") === modelData.id ? Fl.accent : "transparent"
+					clip: true
+					Item {
+						x: 2; y: 2; width: parent.width - 4; height: parent.height - 26
+						clip: true
+						Scene { anchors.fill: parent; visible: wt.modelData.sky !== undefined; scene: wt.modelData.sky ? wt.modelData : Fl.scenes[0] }
+						Image {
+							anchors.fill: parent
+							visible: wt.modelData.id === "desktop" || (wt.modelData.id === "own" && Fl.s("ownImage") !== "")
+							source: wt.modelData.id === "desktop" ? Fl.desktopWall : wt.modelData.id === "own" ? Fl.s("ownImage") : ""
+							fillMode: Image.PreserveAspectCrop
+							sourceSize.width: 240
+							asynchronous: true
+						}
+						Ico { visible: wt.modelData.id === "own" && !Fl.s("ownImage"); anchors.centerIn: parent; d: Fl.icons.plus; size: 20; color: Fl.muted }
+					}
+					Text { anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 5 } text: wt.modelData.name; color: Fl.text; font.pixelSize: 11 }
+					MouseArea {
+						anchors.fill: parent
+						cursorShape: Qt.PointingHandCursor
+						onClicked: (wt.modelData.id === "own" && (!Fl.s("ownImage") || Fl.s("wall") === "own")) ? wallFile.open() : Fl.set("wall", wt.modelData.id)
+					}
+				}
+			}
+		}
+		FText { width: parent.width; kind: "small"; text: "Desktop follows the wallpaper you pick in awl." }
+	}
+	FileDialog {
+		id: wallFile
+		title: "Pick a picture"
+		nameFilters: ["Pictures (*.jpg *.jpeg *.png *.webp *.avif *.bmp)"]
+		onAccepted: { Fl.st.settings.ownImage = selectedFile.toString(); Fl.set("wall", "own"); }
+	}
+
+	Pop {
+		id: wsPop
+		property string editing: ""
+		property string pickIcon: "star"
+		property string pickColor: Fl.pastels[0]
+		boxWidth: 320
+		box.x: 14
+		box.y: 60
+		function start(id: string): void {
+			editing = id;
+			const w = id ? Fl.wsById(id) : null;
+			wsName.text = w ? w.name : "";
+			pickIcon = w ? w.icon : "star";
+			pickColor = w ? w.color : Fl.pastels[Fl.st.workspaces.length % Fl.pastels.length];
+			open = true;
+			wsName.forceActiveFocus();
+		}
+		function finish(): void {
+			if (editing) {
+				const w = Fl.wsById(editing);
+				w.name = wsName.text.trim() || w.name; w.icon = pickIcon; w.color = pickColor;
+				Fl.changed();
+			} else Fl.createWs(wsName.text.trim() || "Workspace", pickIcon, pickColor);
+			open = false;
+		}
+		FText { text: wsPop.editing ? "Edit workspace" : "New workspace"; kind: "title" }
+		Rectangle {
+			width: parent.width; height: 38; radius: 9
+			color: Fl.panel2
+			border.width: 1
+			border.color: wsName.activeFocus ? Qt.alpha(Fl.accent, 0.6) : Fl.line
+			TextInput {
+				id: wsName
+				anchors { fill: parent; leftMargin: 12; rightMargin: 12 }
+				verticalAlignment: TextInput.AlignVCenter
+				color: Fl.text; font.pixelSize: 14; clip: true; selectByMouse: true
+				onAccepted: wsPop.finish()
+				Text { visible: !wsName.text; anchors.verticalCenter: parent.verticalCenter; text: "Name"; color: Fl.muted; font.pixelSize: 14 }
+			}
+		}
+		Grid {
+			width: parent.width
+			columns: 6
+			spacing: 4
+			Repeater {
+				model: Object.keys(Fl.wsIcons)
+				Btn {
+					required property string modelData
+					width: (parent.width - 20) / 6; height: 40
+					path: Fl.wsIcons[modelData]
+					tint: wsPop.pickColor
+					border.width: 1
+					border.color: wsPop.pickIcon === modelData ? Fl.accent : Fl.line
+					color: wsPop.pickIcon === modelData ? Qt.alpha(Fl.accent, 0.14) : hovered ? Qt.rgba(1, 1, 1, 0.05) : "transparent"
+					onClicked: wsPop.pickIcon = modelData
+				}
+			}
+		}
+		Row {
+			spacing: 10
+			Repeater {
+				model: Fl.pastels
+				Rectangle {
+					required property string modelData
+					width: 26; height: 26; radius: 13
+					color: modelData
+					border.width: wsPop.pickColor === modelData ? 3 : 0
+					border.color: Fl.text
+					MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: wsPop.pickColor = parent.modelData }
+				}
+			}
+		}
+		Row {
+			anchors.right: parent.right
+			spacing: 8
+			Pill { text: "Cancel"; onClicked: wsPop.open = false }
+			Pill { text: wsPop.editing ? "Save" : "Create"; primary: true; onClicked: wsPop.finish() }
+		}
+	}
+	} // ui
+}

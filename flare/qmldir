@@ -1,0 +1,17 @@
+singleton Fl 1.0 Fl.qml
+Btn 1.0 Btn.qml
+DownloadsPage 1.0 DownloadsPage.qml
+Favicon 1.0 Favicon.qml
+FText 1.0 FText.qml
+HomePage 1.0 HomePage.qml
+Ico 1.0 Ico.qml
+MusicPanel 1.0 MusicPanel.qml
+Pill 1.0 Pill.qml
+Pop 1.0 Pop.qml
+Scene 1.0 Scene.qml
+Sidebar 1.0 Sidebar.qml
+TabRow 1.0 TabRow.qml
+Tip 1.0 Tip.qml
+Toggle 1.0 Toggle.qml
+PasswordsPage 1.0 PasswordsPage.qml
+SettingsPage 1.0 SettingsPage.qml

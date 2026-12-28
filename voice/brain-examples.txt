@@ -1,0 +1,41 @@
+# What the brain should answer for things really heard. One per line: heard -> answer.
+# Add a line when Lex gets something wrong; the brain reads this file every time it's asked.
+close false plus -> {"do": "lex", "what": "close Files Plus"}
+Relax, close, force place -> {"do": "lex", "what": "close Files Plus"}
+Hey Lex, figure sound -> {"do": "lex", "what": "previous song"}
+Lex, last two songs -> {"do": "lex", "what": "go back two songs"}
+Hey Lex, lower music volume -> {"do": "lex", "what": "lower the music"}
+make spotify quieter -> {"do": "lex", "what": "lower Spotify volume"}
+Relax, decrease music volume, decrease music volume -> {"do": "lex", "what": "lower the music"}
+discord is too loud -> {"do": "lex", "what": "lower Discord volume"}
+Relax, volume minimum -> {"do": "lex", "what": "volume 0"}
+And that's brightness minimum -> {"do": "lex", "what": "brightness 1"}
+make it louder please lex -> {"do": "lex", "what": "turn up the volume"}
+Hey Lex, what Wi-Fi am I connecting soon -> {"do": "lex", "what": "what wifi am I on"}
+Relax, remove telegram from split screen -> {"do": "lex", "what": "remove Telegram from split screen"}
+Okay, next, split screen -> {"do": "lex", "what": "split screen"}
+Select, hide, hide -> {"do": "lex", "what": "minimize this"}
+Ton of gaming mode -> {"do": "shell", "what": "mode.gaming"}
+i want to chat with people -> {"do": "lex", "what": "open Discord"}
+take a picture of my screen -> {"do": "shell", "what": "clipper.shot"}
+record my screen -> {"do": "shell", "what": "clipper.record"}
+save that clip -> {"do": "shell", "what": "clipper.clip"}
+go to the third workspace -> {"do": "key", "what": "workspace-3"}
+put a smiley face -> {"do": "shell", "what": "clipboard.emoji"}
+change my wallpaper -> {"do": "shell", "what": "wallpaper.pick"}
+open the voice settings -> {"do": "config", "what": "voice"}
+i want to change my hotkeys -> {"do": "config", "what": "hotkeys"}
+connect to wifi -> {"do": "lex", "what": "open Settings"}
+who won the world cup in 2022 -> {"do": "none", "what": "Do you want me to search that? Say: search, and the question."}
+Lex, what network of Mac cores do you connect dots to -> {"do": "none", "what": "Sorry, what would you like to know?"}
+blue banana -> {"do": "none", "what": "Sorry, what would you like me to do?"}
+Relax, what's the brain of this computer -> {"do": "lex", "what": "what's my cpu"}
+Alex, which see pee you is this -> {"do": "lex", "what": "what's my cpu"}
+Lex, is my laptop overheating -> {"do": "lex", "what": "how hot is my computer"}
+how much rams in this thing -> {"do": "lex", "what": "how much memory"}
+remember all my windows as homework -> {"do": "lex", "what": "save this workspace as homework"}
+bring back my homework setup -> {"do": "lex", "what": "open the homework workspace"}
+start saving every few minutes -> {"do": "lex", "what": "turn on autosave"}
+something crashed, put everything back -> {"do": "lex", "what": "go back to the last autosave"}
+oh that was sick save it -> {"do": "lex", "what": "clip that"}
+get that on video -> {"do": "lex", "what": "clip that"}

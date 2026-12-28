@@ -1,0 +1,22 @@
+#%PAM-1.0
+# greetd's login (installed by awl's greeter/install.sh): as the SDDM one, so your KDE Wallet still
+# opens with your login password.
+auth        required    pam_securetty.so
+auth        requisite   pam_nologin.so
+# A finger on the fingerprint reader (one added with fprintd-enroll) logs you in too: it waits 5 s for
+# one, then the password is asked for, and the login screen starts it again until you touch the reader
+# or type. With no finger added, the password is asked for straight away. A finger can't open your
+# KDE Wallet, which needs the password: apps that keep secrets there ask for it once after.
+-auth       sufficient  pam_fprintd.so          timeout=5
+auth        include     system-local-login
+-auth       optional    pam_gnome_keyring.so
+-auth       optional    pam_kwallet5.so
+
+account     include     system-local-login
+
+password    include     system-local-login
+-password   optional    pam_gnome_keyring.so    use_authtok
+
+session     include     system-local-login
+-session    optional    pam_gnome_keyring.so    auto_start
+-session    optional    pam_kwallet5.so         auto_start
