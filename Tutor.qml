@@ -20,6 +20,8 @@ Singleton {
 	property bool controlsOpen: false // volume and brightness, out of the right edge
 	property bool dashOpen: false     // the top panel
 	property int sideTab: 0           // the side panel's tab: 0 notifications, 1 system
+	// where things are, in Frame's units, for the card to go beside: { menu, plate, controls, side, dash }
+	property var rects: ({})
 	readonly property bool sideOpen: Ui.sideScreen !== ""
 	readonly property bool menuOpen: Ui.menuScreen !== ""
 	readonly property bool appPointed: Ui.app !== null && Ui.app.key !== undefined
@@ -84,20 +86,30 @@ Singleton {
 		on = true;
 	}
 	function stop(): void {
+		console.log("tour: left at step " + step);
 		on = false;
 		seen();
 	}
-	function next(): void {
+	// why: said in the shell's log, so a step that moved on by itself can be told from a press
+	function next(why: string): void {
+		console.log("tour: step " + step + " (" + (current?.title ?? "") + ") → " + (step + 1) + ": " + (why || "?"));
 		if (step >= steps.length - 1) { stop(); return; }
 		step++;
 		steps[step].enter?.();
+		Qt.callLater(root.arm);
 	}
-	function back(): void { if (step > 0) step--; }
+	function back(): void { if (step > 0) step--; Qt.callLater(root.arm); }
 
-	// done: a moment to see it worked, then on
-	onDoneNowChanged: if (doneNow) after.restart()
-	onStepChanged: if (doneNow) after.restart()
-	Timer { id: after; interval: 900; onTriggered: if (root.doneNow) root.next() }
+	// done: a moment to see it worked, then on, only if it's still the same step and still done
+	// (a step that was done as it began counts too: the Terminal was already open)
+	function arm(): void { if (on && doneNow) { after.forStep = step; after.restart(); } }
+	onDoneNowChanged: if (doneNow) arm()
+	Timer {
+		id: after
+		property int forStep: -1
+		interval: 900
+		onTriggered: if (root.on && root.step === forStep && root.doneNow) root.next("done: " + root.current.title)
+	}
 
 	function sendSamples(): void {
 		Quickshell.execDetached(["notify-send", "-a", "awl", "-i", "dialog-information", "Welcome to awl", "This is an example notification. Close it with its ×."]);
@@ -114,4 +126,5 @@ Singleton {
 		onLoadFailed: error => { if (error === FileViewError.FileNotFound && Quickshell.env("AWL_NO_TOUR") !== "1") firstStart.start(); }
 	}
 	Timer { id: firstStart; interval: 6000; onTriggered: if (!root.on) root.start() }
+	onOnChanged: if (on) console.log("tour: started")
 }

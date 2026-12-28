@@ -480,6 +480,8 @@ Scope {
 			Binding { target: Tutor; property: "controlsOpen"; value: controls.open; when: canvas.tourScreen }
 			Binding { target: Tutor; property: "dashOpen"; value: dash.open; when: canvas.tourScreen }
 			Binding { target: Tutor; property: "sideTab"; value: sidePanel.tab; when: canvas.tourScreen }
+			Binding { target: Tutor; property: "rects"; when: canvas.tourScreen
+				value: ({ menu: menu.glass, plate: plate.glass, controls: controls.glass, side: sidePanel.glass, dash: dash.glass }) }
 
 			Item {
 				id: area
