@@ -314,6 +314,14 @@ hl.config({
     },
 })
 
+-- awl's users don't need Hyprland's own news pop-up after each Hyprland update, or its donation reminder
+hl.config({
+    ecosystem = {
+        no_update_news   = true,
+        no_donation_nag  = true,
+    },
+})
+
 
 ----------------
 ---- LAYERS ----
