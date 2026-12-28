@@ -15,27 +15,20 @@ depends=(
 	'qt6-multimedia' 'qt6-multimedia-ffmpeg' 'qt6-webengine' 'layer-shell-qt' 'libsecret'
 	'pipewire' 'wireplumber' 'libpulse' 'networkmanager' 'udisks2' 'polkit' 'libnotify'
 	'wl-clipboard' 'grim' 'ffmpeg' 'xdg-utils' 'xdg-desktop-portal-hyprland' 'gnupg'
-	'noto-fonts' 'noto-fonts-emoji' 'alacritty' 'fuzzel'
+	'noto-fonts' 'noto-fonts-emoji' 'alacritty' 'fuzzel' 'playerctl' 'poppler'
+	# Clipper, Audio Labs and the clean mic, Files Plus' smart search, Lex and dictation
+	'gpu-screen-recorder' 'swh-plugins' 'noise-suppression-for-voice' 'python-scipy'
+	'python-onnxruntime-cpu' 'python-pyqt6' 'python-vosk' 'whisper-cpp'
 )
 makedepends=('git' 'gcc' 'pkgconf')
 optdepends=(
 	'greetd: awl'"'"'s own login screen (then run /usr/share/awl/greeter/install.sh)'
 	'fprintd: fingerprint unlock and sign-in'
 	'kwallet-pam: opens the KDE Wallet keyring at login'
-	'gpu-screen-recorder: Clipper (screen recording and replays)'
 	'linux-wallpaperengine-git: Wallpaper Engine scene wallpapers'
-	'python-vosk: Lex, the voice assistant (wake word)'
-	'whisper-cpp: Lex and Notes dictation (speech to text)'
-	'swh-plugins: the clean mic and Audio Labs'
-	'noise-suppression-for-voice: the clean mic'
-	'python-scipy: Audio Labs and voice features'
-	'python-onnxruntime-cpu: Files Plus smart search and picture search'
-	'python-pyqt6: Files Plus helpers'
-	'poppler: previews of PDF files'
 	'snapper: system snapshots in Settings'
 	'flatpak: Flatpak apps in the Installer'
 	'paru: AUR apps in the Installer'
-	'playerctl: media keys'
 )
 install=awl.install
 source=("awl::${AWL_SRC:-git+https://github.com/JeremiahOladele/awl.git}")

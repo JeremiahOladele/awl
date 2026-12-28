@@ -19,16 +19,14 @@ makepkg -si
 Then log out and choose **awl** on the login screen. **awl (safe mode)** is there too, in case
 something goes wrong: a plain bar, a terminal and awl's crash logs.
 
-Optional extras (the Installer and Settings also offer them when you reach a feature that needs one):
+Flare, Files Plus, Clipper, Audio Labs, Lex and the rest come with it, along with the programs they
+need. Lex and dictation download their speech model the first time you turn them on. Optional extras:
 
 | For | Install |
 | --- | --- |
 | awl's own login screen | `greetd`, then `sudo /usr/share/awl/greeter/install.sh` and `sudo /usr/share/awl/greeter/switch.sh awl` |
 | Fingerprint unlock | `fprintd` |
-| Clipper (screen recording) | `gpu-screen-recorder` |
 | Wallpaper Engine scenes | `linux-wallpaperengine-git` (AUR) |
-| Lex, the voice assistant, and dictation | `python-vosk`, `whisper-cpp` |
-| The clean mic and Audio Labs | `swh-plugins`, `noise-suppression-for-voice` |
 
 ## Changing awl
 
