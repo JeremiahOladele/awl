@@ -92,12 +92,19 @@ Singleton {
 	// Newer builds draw on whichever layer of the screen they are told (--layer): awl puts them on the
 	// background one, under its desktop lyrics. Older ones always draw on the layer above, over them.
 	property bool layers: false
+	// Builds that can pause only for a full screen window in front (left alone, any full screen
+	// window pauses it, even one minimised away, so scenes stood still), and not mute themselves
+	// while another app plays (awl's ducking, Duck.qml, lowers it then instead)
+	property bool pauseInFront: false
+	property bool keepSound: false
 	function check(): void { look.running = true; }
 	Process {
 		id: look
 		running: true
-		command: ["sh", "-c", "command -v linux-wallpaperengine >/dev/null || exit 1; linux-wallpaperengine --help 2>&1 | grep -q -e --layer && echo layers; exit 0"]
-		stdout: SplitParser { onRead: line => root.layers = line === "layers" }
+		command: ["sh", "-c", "command -v linux-wallpaperengine >/dev/null || exit 1; h=$(linux-wallpaperengine --help 2>&1); "
+			+ "echo \"$h\" | grep -q -e --layer && echo layers; echo \"$h\" | grep -q -e --fullscreen-pause-only-active && echo front; "
+			+ "echo \"$h\" | grep -q -e --noautomute && echo sound; exit 0"]
+		stdout: SplitParser { onRead: line => { if (line === "layers") root.layers = true; if (line === "front") root.pauseInFront = true; if (line === "sound") root.keepSound = true; } }
 		onExited: code => root.available = code === 0
 	}
 	// Notices it soon after being installed.

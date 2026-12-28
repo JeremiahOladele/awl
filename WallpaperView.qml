@@ -239,6 +239,8 @@ Item {
 		engine.command = ["linux-wallpaperengine", "--fps", "30", "--scaling", "fill"]
 			.concat(Engine.layers ? ["--layer", "background"] : [])
 			.concat(root.loud ? ["--volume", "100"] : ["--silent"])
+			.concat(Engine.pauseInFront ? ["--fullscreen-pause-only-active"] : [])
+			.concat(Engine.keepSound && root.loud ? ["--noautomute"] : [])
 			.concat(["--screen-root", root.screenName, "--bg", root.scene])
 			.concat(shoot ? ["--screenshot", root.shot, "--screenshot-delay", String(Math.max(1, root.frame))] : []);
 		shooting.target = shoot ? [root.wanted.id, root.shot] : null;
