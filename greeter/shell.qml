@@ -103,7 +103,7 @@ ShellRoot {
 	property int sessionAt: 0
 	readonly property var user: users[userAt] ?? null
 	readonly property var session: sessions[sessionAt] ?? null
-	// once both lists are in, start on last time's (or the plain Hyprland login)
+	// once both lists are in, start on last time's (or awl's own session, or the plain Hyprland login)
 	property bool placed: false
 	function place(): void {
 		if (placed || users.length === 0 || sessions.length === 0)
@@ -111,6 +111,8 @@ ShellRoot {
 		placed = true;
 		userAt = Math.max(0, users.findIndex(u => u.name === lastUser));
 		let s = sessions.findIndex(x => x.name === lastSession);
+		if (s < 0)
+			s = sessions.findIndex(x => x.file === "awl.desktop");
 		if (s < 0)
 			s = sessions.findIndex(x => x.name === "Hyprland");
 		sessionAt = Math.max(0, s);

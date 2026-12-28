@@ -33,6 +33,6 @@ for d in dirs:
         if names:
             env += ["XDG_CURRENT_DESKTOP=" + names.replace(";", ":"), "XDG_SESSION_DESKTOP=" + names.split(";")[0]]
         out.append({"name": e.get("Name", base[:-8]), "command": cmd, "env": env, "file": base})
-# the plain Hyprland login first, then the rest by name
-out.sort(key=lambda s: (s["file"] != "hyprland.desktop", s["name"].lower()))
+# awl's own session first (from the awl package), then the plain Hyprland login, then the rest by name
+out.sort(key=lambda s: (s["file"] != "awl.desktop", s["file"] != "hyprland.desktop", s["name"].lower()))
 print(json.dumps(out))
