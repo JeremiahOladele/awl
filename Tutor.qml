@@ -19,6 +19,7 @@ Singleton {
 	property bool plateOpen: false    // the dock's name plate opened up (live picture, what it uses)
 	property bool controlsOpen: false // volume and brightness, out of the right edge
 	property bool dashOpen: false     // the top panel
+	property bool commanding: false   // ">" typed in the start menu: awl's tools
 	property int sideTab: 0           // the side panel's tab: 0 notifications, 1 system
 	// where things are, in Frame's units, for the card to go beside: { menu, plate, controls, side, dash }
 	property var rects: ({})
@@ -68,6 +69,9 @@ Singleton {
 		{ where: "b", spot: "b", title: "Install apps",
 			text: "Open the start menu again and type “installer”. awl's Installer finds apps and installs them for you.\n\nOpen it now; you don't need to install anything.",
 			done: () => root.storeOpen },
+		{ where: "b", spot: "b", title: "awl's tools",
+			text: "In the start menu, type “>”. Instead of apps, it lists awl's own tools: a calculator, unit and file converters, your clipboard and emoji, compressing files, a quick web search, changing the wallpaper, and Config.\n\nType more after the “>” to narrow them down, like “>wall”.",
+			done: () => root.commanding || Ui.menuPage !== "" },
 		{ where: "l", spot: "l", title: "Close apps",
 			text: "Point at an app in the dock, move onto its name, and press Close. Or press Super+C to close the window in front.\n\nClose the Installer and the Terminal.",
 			done: () => !root.terminalOpen && !root.storeOpen },
