@@ -2,21 +2,27 @@
 # build of it, which went stale when Arch moved to Boost 1.93 and kpmcore 26 (it would not start).
 # distro/build.sh builds this into the image's own package repository.
 # Based on the AUR "calamares" PKGBUILD (contributor: Rustmilian); adds Python, which the Python
-# modules awl's installer uses (mount, unpackfs, bootloader, ...) need at run time.
+# modules awl's installer uses (mount, unpackfs, bootloader, ...) need at run time, and the KDE
+# libraries and parted that the build links to (the AUR list misses them).
 
 _pkgname="calamares"
 pkgname="$_pkgname"
 pkgver=3.4.2
-pkgrel=2
+pkgrel=3
 pkgdesc="Distribution-independent installer framework"
 url="https://codeberg.org/Calamares/calamares"
 license=("GPL-3.0-or-later")
 arch=('i686' 'x86_64')
 
 depends=(
+  'icu'
+  'kconfig'
   'kcoreaddons'
+  'kcrash'
+  'kpackage'
   'kpmcore'
   'libpwquality'
+  'parted'
   'qt6-declarative'
   'qt6-svg'
   'yaml-cpp'
