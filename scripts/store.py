@@ -31,6 +31,8 @@ JOB = os.path.join(CACHE, "job.json")
 FLATHUB = "/var/lib/flatpak/appstream/flathub/x86_64/active/"
 NATIVE = "/usr/share/swcatalog/"
 POPULAR = "https://flathub.org/api/v2/collection/popular?page=1&per_page=1000"
+# shown first on the home page (no search, no group), in this order: apps most people want straight away
+FEATURED = ["org.videolan.vlc"]
 VERSION = 4  # of the saved catalog
 
 # Tests point these somewhere harmless.
@@ -302,9 +304,10 @@ class Store:
                 continue
             if group in GROUPS and not GROUPS[group] & set(app["categories"]):
                 continue
-            found.append((rank, -self.popular.get(plain(app["id"]), 0), not state["installed"], app["name"].lower(), app, state))
-        found.sort(key=lambda f: f[:4])
-        show = [{k: f[4][k] for k in ("id", "name", "summary", "icon")} | f[5] for f in found[:limit]]
+            first = FEATURED.index(plain(app["id"])) if not want and not group and plain(app["id"]) in FEATURED else len(FEATURED)
+            found.append((rank, first, -self.popular.get(plain(app["id"]), 0), not state["installed"], app["name"].lower(), app, state))
+        found.sort(key=lambda f: f[:5])
+        show = [{k: f[5][k] for k in ("id", "name", "summary", "icon")} | f[6] for f in found[:limit]]
         return {"t": "found", "total": len(found), "apps": show}
 
     def answer(self):

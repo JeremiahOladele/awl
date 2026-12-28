@@ -15,7 +15,7 @@ depends=(
 	'qt6-multimedia' 'qt6-multimedia-ffmpeg' 'qt6-webengine' 'layer-shell-qt' 'libsecret'
 	'pipewire' 'wireplumber' 'libpulse' 'networkmanager' 'udisks2' 'polkit' 'libnotify'
 	'wl-clipboard' 'grim' 'ffmpeg' 'xdg-utils' 'xdg-desktop-portal-hyprland' 'gnupg'
-	'noto-fonts' 'noto-fonts-emoji' 'alacritty' 'fuzzel' 'playerctl' 'poppler'
+	'noto-fonts' 'noto-fonts-emoji' 'alacritty' 'fuzzel' 'playerctl' 'mpv' 'poppler'
 	# Clipper, Audio Labs and the clean mic, Files Plus' smart search, Lex and dictation
 	'gpu-screen-recorder' 'swh-plugins' 'noise-suppression-for-voice' 'python-scipy'
 	'python-onnxruntime-cpu' 'python-pyqt6' 'python-vosk' 'whisper-cpp'
