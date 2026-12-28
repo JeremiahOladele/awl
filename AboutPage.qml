@@ -30,7 +30,7 @@ SettingsPage {
 			info.go(["about"], "");
 		}
 	}
-	onShowingChanged: if (showing) { info.go(["about"], ""); if (!fw) fwInfo.go(["firmware"], ""); resetLook(); }
+	onShowingChanged: if (showing) { info.go(["about"], ""); if (!fw) fwInfo.go(["firmware"], ""); resetLook(); upStatus.running = true; }
 
 	// ---- firmware: fwupd, with updates from the LVFS (where makers like HP, Dell and Lenovo publish them)
 	property var fw: null
@@ -340,6 +340,81 @@ SettingsPage {
 			if (page.step !== "finger") return;
 			if (result === PamResult.Success) page.resetNext();
 			else page.rsNote = "That finger didn't match, or the reader stopped listening.";
+		}
+	}
+
+	// awl's own updates (scripts/update.py): from GitHub, only when asked
+	readonly property string updatePy: Quickshell.shellPath("scripts/update.py")
+	property var up: null      // how awl is installed: {how, version, dir, changed}
+	property var upNews: null  // what GitHub has that this doesn't: {behind, changes, command} or {error}
+	Process {
+		id: upStatus
+		command: ["python3", page.updatePy, "status"]
+		stdout: StdioCollector { onStreamFinished: { try { page.up = JSON.parse(text); } catch (e) {} } }
+	}
+	Process {
+		id: upCheck
+		command: ["python3", page.updatePy, "check"]
+		stdout: StdioCollector { onStreamFinished: { try { page.upNews = JSON.parse(text); } catch (e) { page.upNews = { error: "The check didn't work." }; } } }
+	}
+
+	SettingCard {
+		title: "awl updates"
+		lit: page.flash === title
+		about: !page.up ? "Looking…"
+			: page.up.how === "package" ? `awl ${page.up.version.replace(/-\d+$/, "")}`
+			: page.up.how === "copy" ? `Your own copy of awl (${page.up.dir.replace(/^\/home\/[^/]+/, "~")}), at ${page.up.version}`
+			: "This copy of awl can't update itself"
+		help: "New versions of awl come from its page on GitHub. Checking asks GitHub what's new (it needs the internet); nothing is checked or downloaded unless you press the button. Updating opens awl's terminal: installed awl is built again from GitHub and installed (you give your password there), and your own copy gets the new changes with git."
+		side: PillButton {
+			visible: page.up !== null && page.up.how !== "other"
+			height: 34
+			text: upCheck.running ? "Checking…" : "Check for updates"
+			icon: "restart"
+			enabled: !upCheck.running
+			onClicked: { page.upNews = null; upCheck.running = true; }
+		}
+		Column {
+			width: parent.width
+			spacing: 10
+			visible: page.upNews !== null
+			Text {
+				width: parent.width
+				wrapMode: Text.Wrap
+				text: !page.upNews ? "" : page.upNews.error ? page.upNews.error
+					: page.upNews.behind === 0 ? "You have the newest awl."
+					: page.upNews.behind === 1 ? "1 change is new:" : `${page.upNews.behind} changes are new${page.upNews.behind > page.upNews.changes.length ? " (the latest ones):" : ":"}`
+				color: page.upNews?.error ? Theme.warning : Theme.text
+				font.pixelSize: 13
+			}
+			Repeater {
+				model: page.upNews?.changes ?? []
+				Text {
+					required property string modelData
+					width: parent.width
+					leftPadding: 12
+					wrapMode: Text.Wrap
+					text: "• " + modelData
+					color: Theme.textDim
+					font.pixelSize: 13
+				}
+			}
+			Text {
+				visible: (page.upNews?.behind ?? 0) > 0 && (page.up?.changed || !!page.upNews?.note)
+				width: parent.width
+				wrapMode: Text.Wrap
+				text: page.up?.changed ? "Your copy has changes that aren't committed: commit them first, or git keeps the update from going in." : (page.upNews?.note ?? "")
+				color: Theme.warning
+				font.pixelSize: 12
+			}
+			PillButton {
+				visible: (page.upNews?.behind ?? 0) > 0
+				height: 34
+				text: "Update"
+				icon: "download"
+				strong: true
+				onClicked: Quickshell.execDetached({ command: ["qs", "-p", Quickshell.shellPath("Terminal.qml")], environment: { AWL_RUN: page.upNews.command } })
+			}
 		}
 	}
 

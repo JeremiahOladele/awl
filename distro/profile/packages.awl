@@ -17,6 +17,9 @@ bluez-utils
 xdg-desktop-portal-gtk
 hyprpolkitagent
 sudo
+# for awl's updates (Settings › About this PC), which build the package again
+base-devel
+git
 networkmanager
 noto-fonts-cjk
 # the installer
