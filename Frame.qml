@@ -474,6 +474,12 @@ Scope {
 			}
 
 			NamePlate { id: plate; hint: edgeL.shown !== 1 ? null : dock.hint ?? (Ui.app?.screen === root.screen.name ? Ui.app : null) }
+			// What the tour (Tutor.qml) watches for, from the first screen
+			readonly property bool tourScreen: root.screen === Quickshell.screens[0]
+			Binding { target: Tutor; property: "plateOpen"; value: plate.opened; when: canvas.tourScreen }
+			Binding { target: Tutor; property: "controlsOpen"; value: controls.open; when: canvas.tourScreen }
+			Binding { target: Tutor; property: "dashOpen"; value: dash.open; when: canvas.tourScreen }
+			Binding { target: Tutor; property: "sideTab"; value: sidePanel.tab; when: canvas.tourScreen }
 
 			Item {
 				id: area

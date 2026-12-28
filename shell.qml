@@ -25,6 +25,14 @@ ShellRoot {
 		}
 	}
 
+	// The tour of the basics (Tutor.qml): by itself on the first start; Settings › About this PC starts it again
+	Tutorial {}
+	IpcHandler {
+		target: "tutorial"
+		function start(): void { Tutor.start(); }
+		function stop(): void { Tutor.stop(); }
+	}
+
 	// Lets awl's separate windows open apps through the shell.
 	IpcHandler {
 		target: "awl"

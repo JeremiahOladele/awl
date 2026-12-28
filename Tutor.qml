@@ -1,0 +1,117 @@
+pragma Singleton
+import Quickshell
+import Quickshell.Io
+import Quickshell.Wayland
+import QtQuick
+
+// The tour of awl's basics (Tutorial.qml draws it): shown by itself the first time awl starts, and
+// again from Settings › About this PC › Tutorial mode (qs -c awl ipc call tutorial start).
+// A step that asks you to do something moves on by itself once you have; the others have Next.
+// What only Frame knows (the dock's name plate, the volume strip, the side panel's tab, the top
+// panel) it tells here, for the first screen.
+Singleton {
+	id: root
+	property bool on: false
+	property int step: 0
+	readonly property var current: on ? steps[step] : null
+
+	// ---- told by Frame.qml
+	property bool plateOpen: false    // the dock's name plate opened up (live picture, what it uses)
+	property bool controlsOpen: false // volume and brightness, out of the right edge
+	property bool dashOpen: false     // the top panel
+	property int sideTab: 0           // the side panel's tab: 0 notifications, 1 system
+	readonly property bool sideOpen: Ui.sideScreen !== ""
+	readonly property bool menuOpen: Ui.menuScreen !== ""
+	readonly property bool appPointed: Ui.app !== null && Ui.app.key !== undefined
+	function has(appId: string): bool { return ToplevelManager.toplevels.values.some(w => w.appId === appId); }
+	readonly property bool terminalOpen: has("awl-terminal")
+	readonly property bool storeOpen: has("awl-store")
+
+	// where: where the card sits (c middle, b beside the start menu, l beside the dock, lb beside the
+	// dock's bottom, r middle while the right side is in use, t under the top panel)
+	// spot: the edge pulsing where to go (b, l, lb, r, t; "" none)
+	// done: the step is done (none: Next). enter: run as the step starts.
+	readonly property var steps: [
+		{ where: "c", spot: "", title: "Welcome to awl",
+			text: "This short tour shows you the basics: opening apps, the dock, volume and brightness, the side panel, installing apps and a few extras. It takes about three minutes.\n\nYou can leave it at any time, and take it again from Settings › About this PC › Tutorial mode.",
+			next: "Start the tour" },
+		{ where: "b", spot: "b", title: "Open the start menu",
+			text: "Tap the Super key (the one with the Windows logo), or push your cursor against the middle of the bottom edge of the screen.",
+			done: () => root.menuOpen },
+		{ where: "b", spot: "b", title: "Open the Terminal",
+			text: "Type “terminal”. Then press Enter, or click Terminal in the list.\n\nThis is how you open any app, file or setting: start typing its name.",
+			done: () => root.terminalOpen },
+		{ where: "l", spot: "l", title: "This is your dock",
+			text: "Down the left edge. Each small pill is a group of apps: open apps, pinned, favourites, recent and background apps.\n\nThe top one, with the house, is Home: every app you have open. Your Terminal is there now." },
+		{ where: "l", spot: "l", title: "Point at an app",
+			text: "Rest your cursor on the Terminal's icon in the dock. Its name and what it's doing slide out beside it.",
+			done: () => root.appPointed },
+		{ where: "l", spot: "l", title: "See more",
+			text: "Now move your cursor onto that name. It opens up: a live picture of the window, and how much processor, memory and graphics it uses.\n\nScroll for its other windows, or click the picture to go to it.",
+			done: () => root.plateOpen },
+		{ where: "r", spot: "r", title: "Volume and brightness",
+			text: "Push your cursor against the middle of the right edge of the screen. Volume and brightness slide out: drag them, or scroll on them.\n\nClick the speaker to see every app's sound, side by side.",
+			done: () => root.controlsOpen },
+		{ where: "r", spot: "r", title: "The side panel",
+			text: "With volume and brightness out, drag them towards the middle of the screen. The side panel comes with them.",
+			enter: () => root.sendSamples(),
+			done: () => root.sideOpen },
+		{ where: "r", spot: "r", title: "Notifications",
+			text: "Messages from your apps gather here. We sent you two examples.\n\nClose one with its ×, or clear them all at once." },
+		{ where: "r", spot: "r", title: "System",
+			text: "Open the System tab at the top of the side panel. Here are Wi-Fi, Bluetooth, the battery and more: click Wi-Fi to pick a network, or Bluetooth to connect headphones.",
+			done: () => root.sideOpen && root.sideTab === 1 },
+		{ where: "lb", spot: "lb", title: "The small pills",
+			text: "Under the clock at the bottom of the dock: your network, Bluetooth and battery.\n\nClick one to switch it on or off, or to open its page. Scroll on it to change the volume and brightness. Right-click to choose what's shown." },
+		{ where: "b", spot: "b", title: "Install apps",
+			text: "Open the start menu again and type “installer”. awl's Installer finds apps and installs them for you.\n\nOpen it now; you don't need to install anything.",
+			done: () => root.storeOpen },
+		{ where: "l", spot: "l", title: "Close apps",
+			text: "Point at an app in the dock, move onto its name, and press Close. Or press Super+C to close the window in front.\n\nClose the Installer and the Terminal.",
+			done: () => !root.terminalOpen && !root.storeOpen },
+		{ where: "t", spot: "t", title: "The top panel",
+			text: "Push your cursor against the middle of the top edge. The top panel drops down: what's playing, your tools, the weather and more, each in its own tab.",
+			done: () => root.dashOpen },
+		{ where: "c", spot: "", title: "That's the basics",
+			text: "A few more places to find:\n• Drag down from the right of the top edge: your password vault and mail.\n• Drag up from the bottom right corner: the status menu.\n• Super+/ shows every key awl has.\n• Config, in the start menu, changes how awl looks and works.\n\nTake this tour again from Settings › About this PC › Tutorial mode.",
+			next: "Finish" }
+	]
+	readonly property bool doneNow: current?.done ? current.done() : false
+	readonly property bool waits: current?.done !== undefined // moves on by itself
+
+	function start(): void {
+		step = 0;
+		on = true;
+	}
+	function stop(): void {
+		on = false;
+		seen();
+	}
+	function next(): void {
+		if (step >= steps.length - 1) { stop(); return; }
+		step++;
+		steps[step].enter?.();
+	}
+	function back(): void { if (step > 0) step--; }
+
+	// done: a moment to see it worked, then on
+	onDoneNowChanged: if (doneNow) after.restart()
+	onStepChanged: if (doneNow) after.restart()
+	Timer { id: after; interval: 900; onTriggered: if (root.doneNow) root.next() }
+
+	function sendSamples(): void {
+		Quickshell.execDetached(["notify-send", "-a", "awl", "-i", "dialog-information", "Welcome to awl", "This is an example notification. Close it with its ×."]);
+		Quickshell.execDetached(["notify-send", "-a", "Tour", "-i", "emblem-default", "Notifications gather here", "Like a download finishing, or a message from a friend."]);
+	}
+
+	// ---- the first start: shown once (tutorial.json says it was)
+	readonly property string file: Settings.folder + "/tutorial.json"
+	function seen(): void { saved.setText(JSON.stringify({ seen: true }) + "\n"); }
+	FileView {
+		id: saved
+		path: root.file
+		printErrors: false
+		onLoadFailed: error => { if (error === FileViewError.FileNotFound && Quickshell.env("AWL_NO_TOUR") !== "1") firstStart.start(); }
+	}
+	Timer { id: firstStart; interval: 6000; onTriggered: if (!root.on) root.start() }
+}

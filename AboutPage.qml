@@ -344,6 +344,13 @@ SettingsPage {
 	}
 
 	SettingCard {
+		title: "Tutorial mode"
+		lit: page.flash === title
+		about: "The tour awl gives the first time it starts: opening apps, the dock, volume and brightness, the side panel, installing apps and the top panel"
+		side: PillButton { text: "Start the tour"; icon: "play"; onClicked: Quickshell.execDetached(["qs", "-c", "awl", "ipc", "call", "tutorial", "start"]) }
+	}
+
+	SettingCard {
 		title: "Reset awl"
 		lit: page.flash === title
 		about: "Its settings back to how they were when awl was installed"

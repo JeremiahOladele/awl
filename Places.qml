@@ -89,6 +89,7 @@ Singleton {
 		{ page: "apps", title: "Office documents", words: "default word excel powerpoint libreoffice docx office open with" },
 		{ page: "about", title: "This PC", words: "about computer name rename hostname model" },
 		{ page: "about", title: "Inside", words: "cpu processor memory ram gpu graphics specs" },
+		{ page: "about", title: "Tutorial mode", words: "tutorial tour guide help how to basics learn first start beginner walkthrough" },
 		{ page: "about", title: "Firmware", words: "firmware bios uefi fwupd lvfs update updates device version" },
 		{ page: "about", title: "Software", words: "system os version kernel hyprland quickshell uptime" },
 		{ page: "about", title: "Reset awl", words: "reset factory restore start over default settings undo authenticator recovery code" }
