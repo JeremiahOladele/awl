@@ -57,6 +57,7 @@ package() {
 	install -d "$to"
 	git archive --format=tar HEAD | tar -x -C "$to"
 	rm -rf "$to/packaging"
+	chmod -R u=rwX,go=rX "$to"
 	install -m755 flare/flare "$to/flare/flare"
 
 	# "qs -c awl" looks in /etc/xdg/quickshell
