@@ -9,7 +9,9 @@ import QtQuick
 // most lately, then everything else from A to Z.
 Singleton {
 	id: root
-	readonly property var pinned: adapter.pinned
+	// On awl's live image "Install awl" is pinned first, so it is the first thing people see
+	readonly property bool live: all.some(e => e.id === "awl-install")
+	readonly property var pinned: live && !adapter.pinned.includes("awl-install") ? ["awl-install"].concat(adapter.pinned) : adapter.pinned
 	readonly property var favorites: adapter.favorites
 	// The last 7 apps opened, newest first (app ids, kept between logins)
 	readonly property var recent: adapter.recent
