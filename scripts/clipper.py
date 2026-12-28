@@ -33,6 +33,7 @@ DEFAULTS = {
     "format": "png",       # pictures: png or jpg
     "replay": True,        # keep the last seconds ready
     "replaySeconds": 30,
+    "replayFps": 30,       # the replay records all the time: 60 costs about twice the graphics chip
     "discordMB": 20,
     "mic": False,
     "sound": True,         # what the computer plays
@@ -421,7 +422,7 @@ class Clipper:
 
     # ---- the last seconds
     def replay_key(self, s):
-        return json.dumps([s.get("replaySeconds"), s.get("fps"), s.get("kbps"), s.get("mic"), s.get("sound"), s.get("cursor")])
+        return json.dumps([s.get("replaySeconds"), s.get("replayFps"), s.get("kbps"), s.get("mic"), s.get("sound"), s.get("cursor")])
 
     def replay_settings(self, s):
         """The replay records all the time, so the mic only with its own setting (replayMic), never
@@ -439,7 +440,7 @@ class Clipper:
         self.replay_off({})
         d = os.path.join(RUNTIME, "awl-clipper-replay")
         os.makedirs(d, exist_ok=True)
-        q = {"fps": int(s.get("fps") or 60), "kbps": int(s.get("kbps") or 0), "height": 0, "discord": False}
+        q = {"fps": int(s.get("replayFps") or 30), "kbps": int(s.get("kbps") or 0), "height": 0, "discord": False}
         cmd = self.recorder({"w": req.get("output") or "screen"}, q, s, d)
         cmd += ["-r", str(int(s.get("replaySeconds") or 30))]
         log = open(os.path.join(RUNTIME, "awl-clipper-replay.log"), "w")

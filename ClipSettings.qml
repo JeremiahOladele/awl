@@ -7,7 +7,7 @@ import QtQuick
 // Config. scripts/clipper.py reads the same file each time it records.
 Singleton {
 	id: root
-	readonly property var defaults: ({ fps: 60, kbps: 0, cursor: true, format: "png", replay: true, replaySeconds: 30, replayMic: false, discordMB: 20,
+	readonly property var defaults: ({ fps: 60, kbps: 0, cursor: true, format: "png", replay: true, replaySeconds: 30, replayFps: 30, replayMic: false, discordMB: 20,
 		mic: false, sound: true, quality: "native", presets: [], pictures: "~/Pictures/Clipper", videos: "~/Videos/Clipper",
 		// kept out of recordings (the recorder takes what is on the screen, so they're kept off it then)
 		hideIsland: false, hideNotes: true, hideMicPopup: false, hideRecDot: false,

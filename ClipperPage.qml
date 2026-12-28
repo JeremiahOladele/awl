@@ -77,6 +77,8 @@ Column {
 		// apart from recordings' mic: this one listens all the time, so the mic dot would always be on
 		Line { text: "Include the microphone (always listening while this is on)"; on: ClipSettings.get("replayMic"); onToggled: on => ClipSettings.set("replayMic", on) }
 		Chips { items: [[15, "15 s"], [30, "30 s"], [60, "1 min"], [120, "2 min"], [300, "5 min"]]; value: ClipSettings.get("replaySeconds"); onPicked: v => ClipSettings.set("replaySeconds", v) }
+		// it records all the time: 60 frames a second keeps the graphics chip about twice as busy
+		Chips { items: [[30, "30 fps"], [60, "60 fps (uses more graphics)"]]; value: ClipSettings.get("replayFps"); onPicked: v => ClipSettings.set("replayFps", v) }
 	}
 
 	Card {
