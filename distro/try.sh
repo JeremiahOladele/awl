@@ -14,8 +14,12 @@ disk=$here/work/try-disk.qcow2
 mkdir -p "$here/work"
 [ -f "$disk" ] || qemu-img create -f qcow2 "$disk" 30G >/dev/null
 set -- "${1:-uefi}"
-boot="-cdrom $iso -boot d"
-[ "$1" = disk ] && boot="-boot c"
+# The boot order is set on the devices (bootindex): the firmware keeps its own list between runs
+# (work/try-vars.fd), and after a run without the image it would try the empty disk and the
+# network first. The network card has no boot ROM, so it is never tried.
+disk_at=1
+cd="-drive if=none,id=cd,media=cdrom,readonly=on,format=raw,file=$iso -device ide-cd,drive=cd,bootindex=0"
+[ "$1" = disk ] && cd= && disk_at=0
 [ "$1" = disk ] || [ -n "$iso" ] || { echo "No image yet: run distro/build.sh"; exit 1; }
 firmware=
 if [ "$1" != bios ]; then
@@ -26,7 +30,7 @@ if [ "$1" != bios ]; then
 fi
 # shellcheck disable=SC2086
 exec qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6G $firmware \
-	-drive file="$disk",if=virtio $boot \
+	-drive if=none,id=hd,format=qcow2,file="$disk" -device virtio-blk-pci,drive=hd,bootindex=$disk_at $cd \
 	-device virtio-vga-gl -display gtk,gl=on \
 	-audiodev pipewire,id=snd -device intel-hda -device hda-duplex,audiodev=snd \
-	-nic user,model=virtio-net-pci
+	-netdev user,id=net -device virtio-net-pci,netdev=net,romfile=
