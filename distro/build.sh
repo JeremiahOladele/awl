@@ -4,12 +4,13 @@
 #   distro/build.sh          run it as yourself; it asks for your password (sudo) for the last step
 #
 # Needs archiso (sudo pacman -S archiso). It downloads every package the image holds (about
-# 1.4 GB) from the Arch and CachyOS mirrors this computer uses. Packages it got are kept in
+# 1.4 GB) from the Arch mirrors this computer uses. Packages it got are kept in
 # pacman's cache, so if a download fails, running it again carries on from there.
 #
 # What it does:
-#   1. builds awl's package from this checkout's last commit (commit your changes first) into a
-#      local package repository (distro/work/repo)
+#   1. builds awl's package from this checkout's last commit (commit your changes first), and the
+#      installer, Calamares (distro/calamares, the first time only), into a local package repository
+#      (distro/work/repo)
 #   2. lays distro/profile over archiso's own "releng" profile: awl and the live desktop, a live
 #      user that logs straight into awl, and the installer (Calamares, settings in
 #      /usr/share/awl-installer) that copies the live system onto the disk, with no internet needed
@@ -23,7 +24,6 @@ out=${AWL_ISO_OUT:-$here/out}
 [ "$(id -u)" != 0 ] || { echo "Run it as yourself, without sudo: it asks for sudo when it needs it."; exit 1; }
 command -v mkarchiso >/dev/null || { echo "archiso isn't installed:  sudo pacman -S archiso"; exit 1; }
 [ -d /usr/share/archiso/configs/releng ] || { echo "archiso's releng profile is missing."; exit 1; }
-[ -f /etc/pacman.d/cachyos-mirrorlist ] || { echo "The CachyOS mirror list is missing (/etc/pacman.d/cachyos-mirrorlist): the installer comes from there."; exit 1; }
 if [ -n "$(git -C "$top" status --porcelain)" ]; then
 	echo "Note: awl has changes that aren't committed; the image gets the last commit."
 fi
@@ -34,7 +34,21 @@ rm -rf "$work/pkg" "$work/repo"
 mkdir -p "$work/pkg" "$work/repo"
 cp "$top/packaging/arch/PKGBUILD" "$top/packaging/arch/awl.install" "$work/pkg/"
 (cd "$work/pkg" && AWL_SRC="git+file://$top" PKGDEST="$work/repo" makepkg -f --nodeps --noconfirm)
-repo-add -q "$work/repo/awl.db.tar.gz" "$work/repo"/awl-*.pkg.tar.zst
+
+# The installer, built here against the image's own libraries (distro/calamares). It takes a while,
+# so the package is kept in work/calamares and built again only when its PKGBUILD's version changes.
+# The first time, makepkg asks for your password to install the tools it is built with.
+cal=$(. "$here/calamares/PKGBUILD"; echo "$pkgname-$pkgver-$pkgrel")
+if ! ls "$work/calamares/$cal"-*.pkg.tar.zst >/dev/null 2>&1; then
+	echo "== 1b. the installer (Calamares)"
+	rm -rf "$work/calamares-build"
+	mkdir -p "$work/calamares-build" "$work/calamares"
+	cp "$here/calamares/PKGBUILD" "$work/calamares-build/"
+	(cd "$work/calamares-build" && PKGDEST="$work/calamares" makepkg -s --needed --noconfirm)
+	rm -rf "$work/calamares-build"
+fi
+cp "$work/calamares/$cal"-*.pkg.tar.zst "$work/repo/"
+repo-add -q "$work/repo/awl.db.tar.gz" "$work/repo"/*.pkg.tar.zst
 
 echo "== 2. the profile"
 p=$work/profile

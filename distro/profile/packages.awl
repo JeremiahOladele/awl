@@ -23,7 +23,7 @@ git
 networkmanager
 noto-fonts-cjk
 # the installer
-cachyos-calamares
+calamares
 grub
 efibootmgr
 os-prober
