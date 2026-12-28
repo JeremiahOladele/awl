@@ -8,7 +8,7 @@ pkgrel=1
 pkgdesc="A desktop for Hyprland: dock, start menu, panels, lock and login screens, and its own apps"
 arch=('x86_64')
 url="https://github.com/JeremiahOladele/awl"
-license=('unknown')
+license=('GPL-3.0-or-later' 'BSD-3-Clause')
 depends=(
 	'hyprland' 'quickshell' 'python' 'python-gobject' 'python-numpy' 'python-pillow'
 	'qt6-base' 'qt6-declarative' 'qt6-5compat' 'qt6-svg' 'qt6-shadertools' 'qt6-positioning'
@@ -52,6 +52,8 @@ package() {
 	rm -rf "$to/packaging"
 	chmod -R u=rwX,go=rX "$to"
 	install -m755 flare/flare "$to/flare/flare"
+	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+	install -Dm644 dino/LICENSE "$pkgdir/usr/share/licenses/$pkgname/dino-LICENSE"
 
 	# "qs -c awl" looks in /etc/xdg/quickshell
 	install -d "$pkgdir/etc/xdg/quickshell"

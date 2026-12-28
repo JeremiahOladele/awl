@@ -33,3 +33,11 @@ need. Lex and dictation download their speech model the first time you turn them
 Copy it to `~/.config/quickshell/awl` and edit it there: your copy is used instead of the installed
 one, and changes show as soon as you save. To use your own Hyprland settings, copy
 `/usr/share/awl/hypr/hyprland.lua` to `~/.config/awl/hyprland.lua`.
+
+## License
+
+awl is free software: you can share it and change it under the terms of the GNU General Public
+License, version 3 or (at your option) any later version. See [LICENSE](LICENSE).
+
+The dino game (`DinoGame.js` and the pictures in `dino/`) comes from Chromium and stays under
+Chromium's BSD license: see [dino/LICENSE](dino/LICENSE).
