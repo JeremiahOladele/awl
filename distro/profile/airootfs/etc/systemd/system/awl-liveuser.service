@@ -1,0 +1,12 @@
+[Unit]
+Description=The live image's user (liveuser, no password)
+Before=greetd.service
+ConditionPathExists=!/home/liveuser
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/useradd -m -G wheel,video,audio,input -s /bin/bash -c "Live user" liveuser
+ExecStart=/usr/bin/passwd -d liveuser
+
+[Install]
+WantedBy=multi-user.target

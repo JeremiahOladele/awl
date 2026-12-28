@@ -1,0 +1,36 @@
+---
+componentName: awl
+welcomeStyleCalamares: false
+welcomeExpandingLogo: true
+windowExpanding: normal
+windowSize: 900px,620px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+
+strings:
+    productName:         awl
+    shortProductName:    awl
+    version:             ""
+    shortVersion:        ""
+    versionedName:       awl
+    shortVersionedName:  awl
+    bootloaderEntryName: awl
+    productUrl:          https://github.com/JeremiahOladele/awl
+    supportUrl:          https://github.com/JeremiahOladele/awl/issues
+    knownIssuesUrl:      https://github.com/JeremiahOladele/awl/issues
+    releaseNotesUrl:     https://github.com/JeremiahOladele/awl
+
+images:
+    productLogo:         "logo.svg"
+    productIcon:         "logo.svg"
+    productWelcome:      "logo.svg"
+
+slideshow:               "show.qml"
+slideshowAPI:            2
+
+style:
+    SidebarBackground:        "#15131f"
+    SidebarText:              "#f4f2fa"
+    SidebarTextCurrent:       "#15131f"
+    SidebarBackgroundCurrent: "#b7a8f0"

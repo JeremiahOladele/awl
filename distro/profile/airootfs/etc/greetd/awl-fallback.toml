@@ -1,0 +1,7 @@
+# Used by the installer if awl's own login screen couldn't be set up: a plain text login into awl
+[terminal]
+vt = 1
+
+[default_session]
+command = "agreety --cmd /usr/bin/awl-session"
+user = "greeter"

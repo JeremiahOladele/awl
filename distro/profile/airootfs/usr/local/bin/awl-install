@@ -1,0 +1,3 @@
+#!/bin/sh
+# Starts the installer with awl's settings (/usr/share/awl-installer), as root on this desktop.
+exec sudo -E env QT_QPA_PLATFORM=wayland calamares -c /usr/share/awl-installer "$@"

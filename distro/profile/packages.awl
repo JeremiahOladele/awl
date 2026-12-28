@@ -1,0 +1,26 @@
+# Added to archiso's releng package list (build.sh)
+# awl itself, from the local repository build.sh makes
+awl
+# the live desktop
+greetd
+mesa
+vulkan-intel
+vulkan-radeon
+vulkan-icd-loader
+intel-media-driver
+libva-mesa-driver
+pipewire-alsa
+pipewire-pulse
+pipewire-jack
+bluez
+bluez-utils
+xdg-desktop-portal-gtk
+hyprpolkitagent
+sudo
+networkmanager
+noto-fonts-cjk
+# the installer
+cachyos-calamares
+grub
+efibootmgr
+os-prober

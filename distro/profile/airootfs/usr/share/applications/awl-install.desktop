@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Install awl
+Comment=Put awl on this computer's disk
+Exec=/usr/local/bin/awl-install
+Icon=system-software-install
+Terminal=false
+Categories=System;
+Keywords=install;installer;calamares;disk;

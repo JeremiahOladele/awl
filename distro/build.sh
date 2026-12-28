@@ -1,0 +1,66 @@
+#!/bin/bash
+# Builds awl's live and install image: distro/out/awl-<date>-x86_64.iso
+#
+#   distro/build.sh          run it as yourself; it asks for your password (sudo) for the last step
+#
+# Needs archiso (sudo pacman -S archiso). It downloads every package the image holds (2-3 GB)
+# from the Arch and CachyOS mirrors this computer uses; later builds reuse pacman's cache.
+#
+# What it does:
+#   1. builds awl's package from this checkout's last commit (commit your changes first) into a
+#      local package repository (distro/work/repo)
+#   2. lays distro/profile over archiso's own "releng" profile: awl and the live desktop, a live
+#      user that logs straight into awl, and the installer (Calamares, settings in
+#      /usr/share/awl-installer) that copies the live system onto the disk, with no internet needed
+#   3. makes the image with mkarchiso
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+top=$(dirname "$here")
+work=${AWL_ISO_WORK:-$here/work}
+out=${AWL_ISO_OUT:-$here/out}
+
+[ "$(id -u)" != 0 ] || { echo "Run it as yourself, without sudo: it asks for sudo when it needs it."; exit 1; }
+command -v mkarchiso >/dev/null || { echo "archiso isn't installed:  sudo pacman -S archiso"; exit 1; }
+[ -d /usr/share/archiso/configs/releng ] || { echo "archiso's releng profile is missing."; exit 1; }
+[ -f /etc/pacman.d/cachyos-mirrorlist ] || { echo "The CachyOS mirror list is missing (/etc/pacman.d/cachyos-mirrorlist): the installer comes from there."; exit 1; }
+if [ -n "$(git -C "$top" status --porcelain)" ]; then
+	echo "Note: awl has changes that aren't committed; the image gets the last commit."
+fi
+mkdir -p "$work" "$out"
+
+echo "== 1. awl's package"
+rm -rf "$work/pkg" "$work/repo"
+mkdir -p "$work/pkg" "$work/repo"
+cp "$top/packaging/arch/PKGBUILD" "$top/packaging/arch/awl.install" "$work/pkg/"
+(cd "$work/pkg" && AWL_SRC="git+file://$top" PKGDEST="$work/repo" makepkg -f --nodeps --noconfirm)
+repo-add -q "$work/repo/awl.db.tar.gz" "$work/repo"/awl-*.pkg.tar.zst
+
+echo "== 2. the profile"
+p=$work/profile
+rm -rf "$p"
+cp -r /usr/share/archiso/configs/releng "$p"
+# archiso's live system logs root in on a text screen and uses iwd and systemd-networkd; awl's
+# logs the live user into awl, with NetworkManager
+rm -rf "$p/airootfs/etc/systemd/system/getty@tty1.service.d"
+rm -f "$p/airootfs/etc/systemd/system/multi-user.target.wants/iwd.service" \
+	"$p/airootfs/etc/systemd/system/multi-user.target.wants/systemd-networkd.service" \
+	"$p/airootfs/etc/systemd/system/sockets.target.wants/systemd-networkd.socket" \
+	"$p/airootfs/etc/systemd/system/network-online.target.wants/systemd-networkd-wait-online.service" \
+	"$p/airootfs/etc/systemd/system/dbus-org.freedesktop.network1.service" \
+	"$p/airootfs/etc/systemd/system/multi-user.target.wants/livecd-talk.service" \
+	"$p/airootfs/etc/systemd/system/multi-user.target.wants/sshd.service"
+cp -a "$here/profile/." "$p/"
+cat "$p/packages.awl" >> "$p/packages.x86_64"
+rm "$p/packages.awl"
+sed "s|@REPO@|$work/repo|" "$p/pacman.extra.conf" >> "$p/pacman.conf"
+rm "$p/pacman.extra.conf"
+install -Dm644 "$top/icons/awl-settings.svg" "$p/airootfs/usr/share/awl-installer/branding/awl/logo.svg"
+
+[ -z "${AWL_ISO_PROFILE_ONLY:-}" ] || { echo "Profile ready: $p"; exit 0; }
+
+echo "== 3. the image (sudo)"
+sudo rm -rf "$work/iso"
+sudo mkarchiso -v -w "$work/iso" -o "$out" "$p"
+sudo rm -rf "$work/iso"
+ls -lh "$out"/*.iso
+echo "Done. Try it in a virtual machine:  distro/try.sh"

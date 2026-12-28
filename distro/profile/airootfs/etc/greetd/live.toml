@@ -1,0 +1,12 @@
+# The live image: straight into awl as the live user. The installed system gets awl's own login
+# screen instead (the installer runs /usr/share/awl/greeter/install.sh).
+[terminal]
+vt = 1
+
+[default_session]
+command = "agreety --cmd /usr/bin/awl-session"
+user = "greeter"
+
+[initial_session]
+command = "/usr/bin/awl-session"
+user = "liveuser"
