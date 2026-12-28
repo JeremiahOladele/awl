@@ -207,7 +207,7 @@ Singleton {
 			property bool touchTyping: true
 			property bool lockFinger: true
 			property bool lockMedia: true
-			property bool voiceOn: true
+			property bool voiceOn: false // Lex is off until turned on in Config › Voice
 			property bool voiceWake: false
 			property string voiceName: "Lex"
 			property bool voiceReplies: true
