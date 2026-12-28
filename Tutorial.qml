@@ -198,6 +198,13 @@ PanelWindow {
 						text: Tutor.waits ? "Skip this step" : (root.step?.next ?? "Next")
 						onClicked: Tutor.next("pressed “" + text + "”")
 					}
+					// for people who have used awl before: the whole tour, not one step
+					PillButton {
+						visible: Tutor.step === 0
+						height: 34
+						text: "Skip the tour"
+						onClicked: Tutor.stop()
+					}
 				}
 			}
 		}
