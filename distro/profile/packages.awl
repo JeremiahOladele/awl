@@ -21,7 +21,6 @@ sudo
 base-devel
 git
 networkmanager
-noto-fonts-cjk
 # the installer
 calamares
 grub
