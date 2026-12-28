@@ -9,6 +9,7 @@ import QtQuick
 Item {
 	id: root
 	property bool open: false
+	readonly property Item searchField: field // the tour points at it
 	signal closed
 
 	property real reach: open ? 1 : 0

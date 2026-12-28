@@ -21,6 +21,16 @@ PanelWindow {
 	readonly property var step: Tutor.current
 	readonly property string where: step?.where ?? "c"
 	readonly property string spot: step?.spot ?? ""
+	// the thing the step names to click, where it is now (Frame's units), once its panel is open
+	property rect markRect: Qt.rect(0, 0, 0, 0)
+	function findMark(): void {
+		const s = root.step, find = s?.mark ? Tutor.finders[s.mark] : null;
+		const it = find && (!s.markWhen || s.markWhen()) ? find() : null;
+		if (!it || !it.visible || it.width <= 0 || !Tutor.frameCanvas) { markRect = Qt.rect(0, 0, 0, 0); return; }
+		const p = it.mapToItem(Tutor.frameCanvas, 0, 0);
+		markRect = Qt.rect(p.x, p.y, it.width, it.height);
+	}
+	Timer { interval: 120; repeat: true; running: Tutor.on; triggeredOnStart: true; onTriggered: root.findMark() }
 
 	Scaled {
 		id: canvas
@@ -60,7 +70,8 @@ PanelWindow {
 		}
 		// the ring: on the edge (or the dock) to go to
 		readonly property point ringAt: {
-			const W = width, H = height, side = Theme.sides;
+			const W = width, H = height, side = Theme.sides, m = root.markRect;
+			if (m.width > 0) return Qt.point(m.x + m.width / 2, m.y + m.height / 2);
 			return root.spot === "b" ? Qt.point(W / 2, H - side.b / 2)
 				: root.spot === "t" ? Qt.point(W / 2, side.t / 2)
 				: root.spot === "r" ? Qt.point(W - side.r / 2, H / 2)
@@ -73,7 +84,7 @@ PanelWindow {
 
 		Item {
 			id: ring
-			visible: root.spot !== "" && !Tutor.doneNow
+			visible: (root.spot !== "" || root.markRect.width > 0) && !Tutor.doneNow
 			x: canvas.ringAt.x - width / 2
 			y: canvas.ringAt.y - height / 2
 			width: 44; height: 44

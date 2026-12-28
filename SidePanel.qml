@@ -19,6 +19,7 @@ Item {
 	required property string screenName
 	readonly property bool open: Ui.sideScreen === screenName
 	property int tab: 0
+	function tabButton(i: int): Item { return tabs.button(i); }
 	property string page: "" // System: the page open over the tiles ("" = the tiles)
 	onOpenChanged: if (!open) page = ""
 	readonly property bool wantsKeys: play.wantsKeys

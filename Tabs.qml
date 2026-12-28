@@ -6,6 +6,7 @@ Item {
 	property var tabs: []
 	property int current: 0
 	property bool shown: true // draws the line in
+	function button(i: int): Item { return buttons.itemAt(i); } // the tour points at one
 	implicitHeight: 57
 
 	Row {
@@ -13,6 +14,7 @@ Item {
 		anchors.horizontalCenter: parent.horizontalCenter
 		y: 2
 		Repeater {
+			id: buttons
 			model: root.tabs
 			Item {
 				id: button

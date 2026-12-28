@@ -23,6 +23,9 @@ Singleton {
 	property int sideTab: 0           // the side panel's tab: 0 notifications, 1 system
 	// where things are, in Frame's units, for the card to go beside: { menu, plate, controls, side, dash }
 	property var rects: ({})
+	// the thing a step names to click (its `mark`), found in the first screen's Frame: name → () => Item
+	property var finders: ({})
+	property var frameCanvas: null
 	readonly property bool sideOpen: Ui.sideScreen !== ""
 	readonly property bool menuOpen: Ui.menuScreen !== ""
 	readonly property bool appPointed: Ui.app !== null && Ui.app.key !== undefined
@@ -45,7 +48,7 @@ Singleton {
 		{ where: "b", spot: "b", title: "Open the start menu",
 			text: "Tap the Super key (the one with the Windows logo), or push your cursor against the middle of the bottom edge of the screen.",
 			done: () => root.menuOpen },
-		{ where: "b", spot: "b", title: "Open the Terminal",
+		{ where: "b", spot: "b", mark: "menu.field", markWhen: () => root.menuOpen, title: "Open the Terminal",
 			text: "Type “terminal”. Then press Enter, or click Terminal in the list.\n\nThis is how you open any app, file or setting: start typing its name.",
 			done: () => root.terminalOpen },
 		{ where: "l", spot: "l", title: "This is your dock",
@@ -63,17 +66,17 @@ Singleton {
 			text: "With volume and brightness out, drag them towards the middle of the screen. The side panel comes with them.",
 			enter: () => root.sendSamples(),
 			done: () => root.sideOpen },
-		{ where: "r", spot: "r", title: "Notifications",
+		{ where: "r", spot: "", title: "Notifications",
 			text: "Messages from your apps gather here. We sent you two examples.\n\nClose one with its ×, or clear them all at once." },
-		{ where: "r", spot: "r", title: "System",
+		{ where: "r", spot: "r", mark: "side.System", markWhen: () => root.sideOpen && root.sideTab !== 1, title: "System",
 			text: "Open the System tab at the top of the side panel. Here are Wi-Fi, Bluetooth, the battery and more: click Wi-Fi to pick a network, or Bluetooth to connect headphones.",
 			done: () => root.sideOpen && root.sideTab === 1 },
 		{ where: "lb", spot: "lb", title: "The small pills",
 			text: "Under the clock at the bottom of the dock: your network, Bluetooth and battery.\n\nClick one to switch it on or off, or to open its page. Scroll on it to change the volume and brightness. Right-click to choose what's shown." },
-		{ where: "b", spot: "b", title: "Install apps",
+		{ where: "b", spot: "b", mark: "menu.field", markWhen: () => root.menuOpen, title: "Install apps",
 			text: "Open the start menu again and type “installer”. awl's Installer finds apps and installs them for you.\n\nOpen it now; you don't need to install anything.",
 			done: () => root.storeOpen },
-		{ where: "b", spot: "b", title: "awl's tools",
+		{ where: "b", spot: "b", mark: "menu.field", markWhen: () => root.menuOpen, title: "awl's tools",
 			text: "In the start menu, type “>”. Instead of apps, it lists awl's own tools: a calculator, unit and file converters, your clipboard and emoji, compressing files, a quick web search, changing the wallpaper, and Config.\n\nType more after the “>” to narrow them down, like “>wall”.",
 			done: () => root.commanding || Ui.menuPage !== "" },
 		{ where: "l", spot: "l", title: "Close apps",
@@ -82,14 +85,14 @@ Singleton {
 		{ where: "t", spot: "t", title: "The top panel",
 			text: "Push your cursor against the middle of the top edge. The top panel drops down: what's playing, your tools, the weather and more, each in its own tab.",
 			done: () => root.dashOpen },
-		{ where: "t", spot: "t", title: "Your picture",
+		{ where: "t", spot: "t", mark: "dash.face", markWhen: () => root.dashOpen, title: "Your picture",
 			text: "In the top panel's Dashboard tab, click the circle with your first letter (or your picture) to pick a photo of you. It shows there, on the lock screen and when you log in." },
 		{ where: "br", spot: "br", title: "The status menu",
 			text: "Push your cursor into the bottom right corner and drag up. The status menu has quick switches: keep awake, autosave, gaming mode, the clean mic and recording, plus your workspaces and the recording while there is one.",
 			done: () => root.statusOpen },
 		{ where: "r", spot: "rt", title: "Mic and camera dots",
 			text: "When an app listens to your microphone, an orange dot shows at the right edge, up here; a green one when an app uses the camera.\n\nPoint at them to see which app it is and where it's connected on the internet. They can't be turned off, so nothing can listen without you seeing it." },
-		{ where: "b", spot: "b", title: "Config",
+		{ where: "b", spot: "b", mark: "menu.field", markWhen: () => root.menuOpen, title: "Config",
 			text: "Open the start menu and type “config”. Config changes how awl looks and works: its size, the glass, animations, the island, hotkeys, the lock screen, lyrics, Clipper and Lex, the voice assistant.",
 			done: () => root.configOpen },
 		{ where: "c", spot: "", title: "That's the basics",

@@ -72,6 +72,7 @@ Item {
 	}
 	onOpenChanged: { Stats.watching = open; if (!open) letGo(); }
 
+	function faceItem(): Item { return page.item?.faceItem ?? null; } // the tour points at it
 	readonly property real wantW: page.item?.wantWidth ?? 892
 	readonly property real wantH: page.item?.wantHeight ?? 329
 	// The page sits on a card, as in the side panel: `edge` around the card, `pad` inside it

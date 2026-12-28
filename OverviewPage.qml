@@ -95,6 +95,7 @@ Item {
 	// ---- You, and how long the computer has been on ----
 	property string person: Quickshell.env("USER") ?? ""
 	property string face: ""
+	readonly property Item faceItem: avatar // the tour points at it
 	property real upFor: 0
 	Process {
 		running: true

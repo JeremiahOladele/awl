@@ -481,6 +481,9 @@ Scope {
 			Binding { target: Tutor; property: "dashOpen"; value: dash.open; when: canvas.tourScreen }
 			Binding { target: Tutor; property: "commanding"; value: menu.open && menu.commanding; when: canvas.tourScreen }
 			Binding { target: Tutor; property: "sideTab"; value: sidePanel.tab; when: canvas.tourScreen }
+			Binding { target: Tutor; property: "frameCanvas"; value: canvas; when: canvas.tourScreen }
+			Binding { target: Tutor; property: "finders"; when: canvas.tourScreen
+				value: ({ "side.System": () => sidePanel.tabButton(1), "menu.field": () => menu.searchField, "dash.face": () => dash.faceItem() }) }
 			Binding { target: Tutor; property: "rects"; when: canvas.tourScreen
 				value: ({ menu: menu.glass, plate: plate.glass, controls: controls.glass, side: sidePanel.glass, dash: dash.glass, status: status.glass }) }
 
