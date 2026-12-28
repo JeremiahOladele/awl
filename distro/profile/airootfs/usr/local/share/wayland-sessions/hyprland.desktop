@@ -1,0 +1,7 @@
+[Desktop Entry]
+# awl's login screen offers awl's own session; plain Hyprland, which has no awl settings for a
+# new account, is hidden. (Files here take the place of /usr/share/wayland-sessions' own.)
+Name=Hyprland
+Type=Application
+Exec=true
+Hidden=true
