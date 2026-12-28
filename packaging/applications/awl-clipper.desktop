@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Clipper
+GenericName=Screenshots and screen recording
+Comment=Your recordings and screenshots, recording the screen, and the camera
+Exec=awl-run scripts/clipper.py app
+Icon=awl-clipper
+Terminal=false
+Categories=Utility;Graphics;Video;
+Keywords=screenshot;screen;shot;capture;record;recording;clip;snip;print;video;camera;webcam;photo;selfie;

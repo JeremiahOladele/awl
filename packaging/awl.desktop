@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=awl
+Comment=The awl desktop, on Hyprland
+Exec=/usr/bin/awl-session
+Type=Application
+DesktopNames=Hyprland
+Keywords=awl;tiling;wayland;compositor;

@@ -1,0 +1,9 @@
+post_install() {
+	echo "awl is installed. Choose \"awl\" on your login screen."
+	echo "For awl's own login screen:  sudo pacman -S greetd && sudo /usr/share/awl/greeter/install.sh"
+	echo "                         then sudo /usr/share/awl/greeter/switch.sh awl"
+}
+
+post_upgrade() {
+	echo "awl was updated: log out and back in to use the new version."
+}

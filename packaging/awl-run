@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs one of awl's apps or scripts from wherever awl is: your own copy
+# (~/.config/quickshell/awl) if you have one, or the one installed for everyone (/usr/share/awl).
+# The app launchers use it:   awl-run Terminal.qml   awl-run scripts/notes.py launch FILE
+dir=
+for d in "${AWL_DIR:-}" "${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/awl" /etc/xdg/quickshell/awl /usr/share/awl; do
+	[ -n "$d" ] && [ -f "$d/shell.qml" ] && { dir=$d; break; }
+done
+[ -n "$dir" ] || { echo "awl-run: awl isn't installed" >&2; exit 1; }
+export AWL_DIR="$dir"
+[ $# -gt 0 ] || { echo "usage: awl-run FILE [ARGS...]   (a .qml app, a .py script or a program of awl's)" >&2; exit 2; }
+file=$1; shift
+case $file in
+	*.qml) exec qs -p "$dir/$file" "$@" ;;
+	*.py) exec python3 "$dir/$file" "$@" ;;
+	*) exec "$dir/$file" "$@" ;;
+esac

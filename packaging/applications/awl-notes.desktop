@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Notes
+GenericName=Notepad
+Comment=Notes, code, voice memos and speech typed for you
+Exec=awl-run scripts/notes.py launch %F
+Icon=awl-notes
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=text;editor;code;voice;memo;dictation;transcribe;write;
+StartupWMClass=awl-notes
+MimeType=application/x-awl-note;

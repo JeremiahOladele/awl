@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Awl Terminal
+GenericName=Command line
+Comment=Glass terminal for the Awl shell
+Exec=awl-run Terminal.qml
+Icon=awl-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;terminal;
+StartupWMClass=awl-terminal

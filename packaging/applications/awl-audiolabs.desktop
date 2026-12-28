@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Audio Labs
+GenericName=Your voice and microphone
+Comment=Clean up and tune how your microphone sounds, for every app
+Exec=awl-run scripts/audio-labs.py
+Icon=awl-audiolabs
+Terminal=false
+Categories=AudioVideo;Audio;Settings;
+Keywords=microphone;mic;voice;audio;sound;noise;pitch;compressor;equalizer;eq;clean;rnnoise;

@@ -1,0 +1,8 @@
+#!/bin/sh
+# The "awl" login: Hyprland with awl's config. Yours (~/.config/awl/hyprland.lua) if you made one;
+# otherwise the installed one, which is updated with awl.
+config="${XDG_CONFIG_HOME:-$HOME/.config}/awl/hyprland.lua"
+[ -f "$config" ] || config=/usr/share/awl/hypr/hyprland.lua
+export AWL_DIR=/usr/share/awl
+[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/awl/shell.qml" ] && export AWL_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/awl"
+exec /usr/bin/start-hyprland -- -c "$config"

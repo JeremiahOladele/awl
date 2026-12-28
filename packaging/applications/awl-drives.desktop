@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Drive Manager
+GenericName=Drive manager
+Comment=USB sticks, disks and cards: erase one, make a boot drive, or make a key drive
+Exec=awl-run DriveManager.qml
+Icon=awl-drives
+Terminal=false
+Categories=System;Utility;
+Keywords=usb;flash;stick;drive;disk;sd card;format;erase;wipe;iso;boot;bootable;installer;key;security;eject;
+StartupWMClass=awl-drives

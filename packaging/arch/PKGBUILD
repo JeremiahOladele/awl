@@ -1,0 +1,72 @@
+# awl: a desktop for Hyprland, made with Quickshell.
+# Build and install:   makepkg -si      (from this folder)
+# Build from a local checkout instead of GitHub:   AWL_SRC="git+file:///path/to/awl" makepkg -s
+
+pkgname=awl
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="A desktop for Hyprland: dock, start menu, panels, lock and login screens, and its own apps"
+arch=('x86_64')
+url="https://github.com/JeremiahOladele/awl"
+license=('unknown')
+depends=(
+	'hyprland' 'quickshell' 'python' 'python-gobject' 'python-numpy' 'python-pillow'
+	'qt6-base' 'qt6-declarative' 'qt6-5compat' 'qt6-svg' 'qt6-shadertools' 'qt6-positioning'
+	'qt6-multimedia' 'qt6-multimedia-ffmpeg' 'qt6-webengine' 'layer-shell-qt' 'libsecret'
+	'pipewire' 'wireplumber' 'libpulse' 'networkmanager' 'udisks2' 'polkit' 'libnotify'
+	'wl-clipboard' 'grim' 'ffmpeg' 'xdg-utils' 'xdg-desktop-portal-hyprland' 'gnupg'
+	'noto-fonts' 'noto-fonts-emoji' 'alacritty' 'fuzzel'
+)
+makedepends=('git' 'gcc' 'pkgconf')
+optdepends=(
+	'greetd: awl'"'"'s own login screen (then run /usr/share/awl/greeter/install.sh)'
+	'fprintd: fingerprint unlock and sign-in'
+	'kwallet-pam: opens the KDE Wallet keyring at login'
+	'gpu-screen-recorder: Clipper (screen recording and replays)'
+	'linux-wallpaperengine-git: Wallpaper Engine scene wallpapers'
+	'python-vosk: Lex, the voice assistant (wake word)'
+	'whisper-cpp: Lex and Notes dictation (speech to text)'
+	'swh-plugins: the clean mic and Audio Labs'
+	'noise-suppression-for-voice: the clean mic'
+	'python-scipy: Audio Labs and voice features'
+	'python-onnxruntime-cpu: Files Plus smart search and picture search'
+	'python-pyqt6: Files Plus helpers'
+	'poppler: previews of PDF files'
+	'snapper: system snapshots in Settings'
+	'flatpak: Flatpak apps in the Installer'
+	'paru: AUR apps in the Installer'
+	'playerctl: media keys'
+)
+install=awl.install
+source=("awl::${AWL_SRC:-git+https://github.com/JeremiahOladele/awl.git}")
+sha256sums=('SKIP')
+
+pkgver() {
+	cd awl
+	printf "0.1.0.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+	cd awl/flare
+	sh build.sh
+}
+
+package() {
+	cd awl
+	local to="$pkgdir/usr/share/awl"
+	install -d "$to"
+	git archive --format=tar HEAD | tar -x -C "$to"
+	rm -rf "$to/packaging"
+	install -m755 flare/flare "$to/flare/flare"
+
+	# "qs -c awl" looks in /etc/xdg/quickshell
+	install -d "$pkgdir/etc/xdg/quickshell"
+	ln -s /usr/share/awl "$pkgdir/etc/xdg/quickshell/awl"
+
+	install -Dm755 packaging/awl-run "$pkgdir/usr/bin/awl-run"
+	install -Dm755 packaging/awl-session "$pkgdir/usr/bin/awl-session"
+	install -Dm644 packaging/awl.desktop "$pkgdir/usr/share/wayland-sessions/awl.desktop"
+	install -Dm644 packaging/awl-safe.desktop "$pkgdir/usr/share/wayland-sessions/awl-safe.desktop"
+	install -Dm644 -t "$pkgdir/usr/share/applications" packaging/applications/*.desktop
+	install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" icons/*.svg
+}

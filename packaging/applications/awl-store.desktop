@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Awl Installer
+GenericName=App installer
+Comment=Find, install, update and delete apps
+Exec=awl-run Store.qml
+Icon=awl-store
+Terminal=false
+Categories=System;PackageManager;
+Keywords=install;apps;store;update;delete;uninstall;
+StartupWMClass=awl-store

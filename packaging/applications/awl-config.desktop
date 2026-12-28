@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Awl Config
+GenericName=Settings
+Comment=Size, glass and animations of the Awl shell
+Exec=awl-run Config.qml
+Icon=awl-config
+Terminal=false
+Categories=Settings;
+Keywords=settings;options;scale;
+StartupWMClass=awl-config

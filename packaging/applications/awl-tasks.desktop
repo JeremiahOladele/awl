@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Task Manager
+GenericName=Task manager
+Comment=What's running, how much each app uses, and ending one that's stuck
+Exec=awl-run TaskManager.qml
+Icon=awl-tasks
+Terminal=false
+Categories=System;Monitor;
+Keywords=processes;tasks;memory;ram;cpu;end;kill;performance;system monitor;
+StartupWMClass=awl-tasks

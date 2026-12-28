@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+GenericName=System settings
+Comment=Wi-Fi, hotspot, displays, storage and this PC
+Exec=awl-run SettingsApp.qml
+Icon=awl-settings
+Terminal=false
+Categories=Settings;System;
+Keywords=wifi;wireless;network;hotspot;display;monitor;screen;resolution;projector;cast;storage;disk;space;uninstall;about;computer;
+StartupWMClass=awl-settings

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Files Plus
+GenericName=File manager
+Comment=Your file manager, but organized with tags
+Exec=awl-run scripts/files-plus open %f
+Icon=awl-files
+Terminal=false
+Categories=System;FileManager;Utility;
+Keywords=files;folders;tags;search;documents;pictures;music;videos;explorer;manager;
+StartupWMClass=awl-files
+MimeType=inode/directory;image/png;image/jpeg;image/gif;image/webp;image/bmp;image/svg+xml;image/avif;image/heic;video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;audio/mpeg;audio/flac;audio/ogg;audio/x-wav;audio/wav;audio/mp4;audio/x-opus+ogg;application/pdf;text/markdown;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.oasis.opendocument.text;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.oasis.opendocument.spreadsheet;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/epub+zip;
