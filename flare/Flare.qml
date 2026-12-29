@@ -269,6 +269,7 @@ Window {
 			settings.fullScreenSupportEnabled: true
 			settings.dnsPrefetchEnabled: !Fl.lowPower
 			settings.playbackRequiresUserGesture: false
+			settings.screenCaptureEnabled: true
 			onTitleChanged: Fl.setInfo(tabId, "title", title)
 			onUrlChanged: Fl.setInfo(tabId, "url", url.toString())
 			onIconChanged: Fl.setInfo(tabId, "icon", icon.toString())
@@ -280,7 +281,8 @@ Window {
 				win.full = req.toggleOn;
 				win.visibility = req.toggleOn ? Window.FullScreen : Window.Windowed;
 			}
-			onPermissionRequested: p => v.pendingPerm = p
+			onPermissionRequested: p => { if (!win.sharing(p)) v.pendingPerm = p; }
+			onDesktopMediaRequested: r => win.shareScreen(r)
 			onFindTextFinished: r => { found = r.numberOfMatches; foundAt = r.activeMatch; }
 			onJavaScriptConsoleMessage: (level, message) => {
 				if (!message.startsWith(win.tok)) return;
@@ -306,11 +308,31 @@ Window {
 				id: pv
 				anchors.fill: parent
 				profile: win.profile
+				settings.screenCaptureEnabled: true
+				onPermissionRequested: p => win.sharing(p)
+				onDesktopMediaRequested: r => win.shareScreen(r)
 				onWindowCloseRequested: pw.destroy()
 				onNewWindowRequested: req => win.newWindow(req, null)
 			}
 			onClosing: pw.destroy()
 		}
+	}
+
+	// A page wants to share the screen (a call). What to share is picked in awl's own picker, which the
+	// desktop opens once the page gets this far (SharePicker.qml): it lists the screens and windows, and
+	// closing it shares nothing. So Flare only passes the ask on. The web engine's one "screen" here
+	// stands for whatever is picked there.
+	function shareScreen(r: var): void {
+		const screens = r.screensModel;
+		if (screens && screens.rowCount() > 0) r.selectScreen(screens.index(0, 0));
+		else { r.cancel(); say("The screen can't be shared right now", "", null); }
+	}
+	// and it isn't asked about twice: that picker is the asking
+	function sharing(p: var): bool {
+		const P = WebEnginePermission.PermissionType;
+		if (p.permissionType !== P.DesktopVideoCapture && p.permissionType !== P.DesktopAudioVideoCapture) return false;
+		p.grant();
+		return true;
 	}
 
 	function pwMessage(v: var, m: var): void {
