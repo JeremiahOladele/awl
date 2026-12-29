@@ -56,6 +56,13 @@ Item {
 			const set = ms.setActionHandler.bind(ms);
 			ms.setActionHandler = function (action, fn) { f.actions[action] = fn; return set(action, fn); };
 		}
+		// what the page says of where it is in the song (navigator.mediaSession.setPositionState)
+		f.told = null;
+		if (ms && ms.setPositionState) {
+			const tell = ms.setPositionState.bind(ms);
+			ms.setPositionState = s => { f.told = s && s.duration > 0 ? { length: s.duration, position: s.position || 0, rate: s.playbackRate || 1, at: Date.now() } : null; return tell(s); };
+		}
+		document.addEventListener('emptied', () => f.told = null, true); // something else loads
 		const play = HTMLMediaElement.prototype.play;
 		HTMLMediaElement.prototype.play = function () { f.last = this; seen.add(this); f.own(this); return play.apply(this, arguments); };
 		document.addEventListener('play', e => { f.last = e.target; seen.add(e.target); f.own(e.target); }, true);
@@ -82,6 +89,25 @@ Item {
 		f.choose = all => {
 			const live = all.filter(e => !e.paused && !e.ended).sort((a, b) => (b.duration || 0) - (a.duration || 0));
 			return live[0] || (f.last && all.includes(f.last) && f.last.currentTime > 0 ? f.last : null);
+		};
+		// Where the song is and how long it is. The media itself doesn't always know: songs that run into
+		// each other without a gap (YouTube Music) are one long stream, which goes on counting from the
+		// song before and gets longer as it loads. YouTube's player knows where each song begins in it; on
+		// other pages what the page says counts when the stream isn't as long as the song.
+		f.place = el => {
+			const at = { position: el ? el.currentTime : 0, length: el && isFinite(el.duration) ? el.duration : 0 };
+			const p = document.getElementById('movie_player');
+			if (p && p.getCurrentTime && p.getDuration && document.querySelector('ytmusic-player-bar')) {
+				if (p.classList.contains('ad-showing')) return at; // the ad's own
+				const length = p.getDuration(), position = p.getCurrentTime();
+				return length > 0 && position >= 0 ? { position: position, length: length } : at;
+			}
+			const t = f.told;
+			if (t && isFinite(t.length) && Math.abs(t.length - at.length) > 2) {
+				const gone = el && !el.paused ? (Date.now() - t.at) / 1000 * t.rate : 0;
+				return { position: Math.min(t.length, t.position + gone), length: t.length };
+			}
+			return at;
 		};
 		// Repeat and shuffle. YouTube Music's shuffle is a one-off: it mixes the queue up, nothing stays on.
 		const q = s => document.querySelector(s);
@@ -170,9 +196,11 @@ Item {
 			if (!el && !(m && m.title)) return null;
 			const playing = (el ? !el.paused && !el.ended : false) || !!(ms && ms.playbackState === 'playing');
 			const art = m && m.artwork && m.artwork.length ? m.artwork[m.artwork.length - 1].src : '';
-			const len = el && isFinite(el.duration) ? el.duration : 0;
+			let place = { position: el ? el.currentTime : 0, length: el && isFinite(el.duration) ? el.duration : 0 };
+			try { place = f.place(el); } catch (e) {}
+			const len = place.length;
 			return { playing: playing, title: m ? m.title : '', artist: m ? m.artist : '', album: m ? m.album : '', art: art,
-				length: len, position: el ? el.currentTime : 0, canNext: !!f.actions.nexttrack,
+				length: len, position: place.position, canNext: !!f.actions.nexttrack,
 				canPrev: !!f.actions.previoustrack || !!el, canSeek: (!!el && len > 0) || !!f.actions.seekto,
 				volume: f.desk, loop: (() => { try { return f.loop(); } catch (e) { return 'None'; } })(),
 				shuffle: (() => { try { return f.shuffled(); } catch (e) { return false; } })(),

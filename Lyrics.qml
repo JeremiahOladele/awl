@@ -32,6 +32,17 @@ Singleton {
 	property bool blind: false
 	readonly property bool lengthKnown: (player?.length ?? 0) > 0
 	onLengthKnownChanged: if (lengthKnown && blind && (state === "none" || state === "error")) look(true)
+	// Looked up with a length that turned out wrong (a new song's details come in pieces): again with the
+	// right one, or the words could be another version's, with other times
+	readonly property real songLength: player?.length ?? 0
+	property real askedLength: 0
+	onSongLengthChanged: relook.restart()
+	Timer {
+		id: relook
+		interval: 900
+		onTriggered: if (root.key !== "" && root.key === root.has && root.askedLength > 0 && root.songLength > 0
+			&& Math.abs(root.songLength - root.askedLength) > 4) root.look(true)
+	}
 	onWantedChanged: if (wanted) settle.restart()
 	Connections {
 		target: Settings
@@ -46,6 +57,7 @@ Singleton {
 		if (!again && key === has && state !== "error") return;
 		has = key;
 		blind = !((player.length || 0) > 0);
+		askedLength = player.length || 0;
 		lines = [];
 		plain = "";
 		state = "looking";
