@@ -39,6 +39,7 @@ import zipfile
 HOME = os.path.expanduser("~")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import archive  # noqa: E402  unpacking archives and making zips
+import programs  # noqa: E402  running downloaded programs, and putting them in the Start menu
 import phrase  # noqa: E402  plain phrases in a search ("pdf from last week")
 SEE_LOCK = threading.Lock()  # migration mode reads several files at once; the picture model takes one at a time
 import see  # noqa: E402  what is in pictures (needs numpy, onnxruntime and its model; works without them, seeing nothing)
@@ -1015,6 +1016,7 @@ def move(db, old, new):
         db.execute("update files set path=?, name=?, ext=?, kind=? where id=?",
                    (path, name, ext_of(name), EXT_KIND.get(ext_of(name), "other"), r["id"]))
         db.execute("update words set name=? where rowid=?", (spaced(name), r["id"]))
+    programs.moved(old, new)
     return [r["id"] for r in rows]
 
 
@@ -1860,6 +1862,10 @@ def watch():
             if time.time() - last_apps > 15:  # an app made a folder in the home folder (or one is new)
                 last_apps = time.time()
                 find_app_folders(db)
+                try:
+                    programs.check()
+                except OSError:
+                    pass
             fresh = folders(db)
             if fresh != roots:
                 for r in set(roots) - set(fresh):
@@ -2337,7 +2343,9 @@ def carry(old, new):
 
 
 def follow_folder(db, old, new):
-    """What is set for a folder goes along when it's moved: its rules, and being left alone in Free up space."""
+    """What is set for a folder goes along when it's moved: its rules, being left alone in Free up space,
+    and the Start menu's shortcuts to programs in it."""
+    programs.moved(old, new)
     for r in db.execute("select id, folder from rules where folder<>''").fetchall():
         at = os.path.expanduser(r["folder"]).rstrip("/")
         if at == old or at.startswith(old + "/"):
@@ -3023,6 +3031,21 @@ def looks_like_text(path):
     return True
 
 
+def program_of(db, path):
+    """What Files Plus offers for a file that is a program: {"kind", "why", "name", "added", "known"}, or
+    None for any other file. known: run or put in the Start menu before, so it isn't asked about again."""
+    what = programs.look(path)
+    if not what["kind"]:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    added = bool(programs.shortcut_of(path))
+    return dict(what, name=programs.nice_name(path), added=added,
+                known=added or (setting(db, "ranPrograms") or {}).get(path) == [st.st_size, int(st.st_mtime)])
+
+
 def view_of(path, ext, kind, size, meta=None):
     """How Files Plus shows a file: "image", "video", "audio", "pdf", "markdown", "document", "text",
     or "" when it can't. META is what the indexer found ("plain": words, for a file of no known kind)."""
@@ -3051,6 +3074,7 @@ def file_details(db, fid):
     out = file_row(db, r, tags_of(db, [fid]))
     out["view"] = view_of(r["path"], r["ext"], r["kind"], r["size"], json.loads(r["meta"] or "{}")) if not r["binned"] else ""
     out["meta"] = json.loads(r["meta"] or "{}")
+    out["program"] = program_of(db, r["path"]) if not r["binned"] else None
     out["seen"] = r["seen"] or ""
     out["read"] = r["state"]
     out["uses"] = {k: n for k, n in db.execute("select kind, count(*) from events where file=? group by kind", (fid,))}
@@ -3365,6 +3389,10 @@ def answer(db, req):
             write_all_drive_tags(db)
         except Exception as e:
             print(f"files: the tags on a drive couldn't be written: {e}", file=sys.stderr)
+        try:
+            programs.check()  # one that was deleted, or is back
+        except OSError:
+            pass
     return out
 
 
@@ -3507,6 +3535,9 @@ def answer_one(db, req):
         if not path:
             return {"ok": True}
         note_use(db, path[0], "here")
+        program = None if req.get("here") else program_of(db, path["path"])
+        if program and program["kind"] in ("program", "appimage"):
+            return {"program": program}
         if req.get("here") or view_of(path["path"], path["ext"], path["kind"], path["size"], json.loads(path["meta"] or "{}")) or path["ext"] in RUNS or archive.end_of(path["path"]):
             return {"ok": True}
         apps, _ = apps_for(path["path"])
@@ -3521,13 +3552,47 @@ def answer_one(db, req):
             return {"error": "Files Plus doesn't know that file."}
         if r["binned"]:
             return {"error": "It's in the recycle bin. Recover it to open it."}
+        program = program_of(db, r["path"])
+        if program and program["kind"] in ("program", "appimage"):
+            return {"program": program}
         apps, _ = apps_for(r["path"])
+        if not apps and program:
+            return {"error": program["why"] or "Right-click it and choose Run in a terminal."}
         if not apps:
             return {"error": "No app on this computer says it opens this kind of file. Double-click it to look at it here."}
         note_use(db, r["path"], "here")
         subprocess.Popen(["gio", "launch", apps[0]["file"], r["path"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
         return {"app": apps[0]["name"]}
+    if cmd == "program":  # for the right-click menu
+        r = db.execute("select path from files where id=? and binned is null", (req["file"],)).fetchone()
+        return {"program": program_of(db, r["path"]) if r else None}
+    if cmd in ("run", "program-add", "program-remove"):
+        r = db.execute("select path from files where id=? and binned is null", (req["file"],)).fetchone()
+        if not r or not os.path.isfile(r["path"]):
+            return {"error": "It isn't there any more."}
+        path = r["path"]
+        try:
+            if cmd == "program-remove":
+                programs.remove(programs.shortcut_of(path))
+                return {"ok": True}
+            if cmd == "program-add":
+                if in_vault(path):
+                    return {"error": "It's in a vault. Take it out of the vault first: the Start menu isn't locked."}
+                programs.add(path, req.get("name"))
+                return {"ok": True}
+            if req.get("terminal"):
+                out = {"ok": True, "folder": os.path.dirname(path), "line": programs.terminal_line(path)}
+            else:
+                out = programs.run(path, secret=in_vault(path))
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            return {"error": why_not(e)}
+        note_use(db, path, "here")
+        if not in_vault(path):  # a vault's files aren't remembered outside it
+            st = os.stat(path)
+            ran = {p: v for p, v in (setting(db, "ranPrograms") or {}).items() if p != path}
+            set_setting(db, "ranPrograms", dict(list(ran.items())[-199:] + [(path, [st.st_size, int(st.st_mtime)])]))
+        return out
     if cmd == "apps":
         r = db.execute("select path, binned from files where id=?", (req["file"],)).fetchone()
         if not r or r["binned"]:
@@ -3939,7 +4004,8 @@ def app():
     # The tag list is also kept for up to 10 s, unless a tag was changed here since (tags_made).
     # "Free up space" compares files and pictures, which can take a while: a lane of its own.
     # What can take long with big files goes on the lane of "paste", where each one asked for is done.
-    OWN_LANE = ("tags", "engine", "space", "paste", "archive")
+    OWN_LANE = ("tags", "engine", "space", "paste", "archive", "program", "run")
+    LIKE_RUN = {"program-add", "program-remove"}  # it waits a moment to see if a program starts
     LIKE_PASTE = {"extract", "zip", "folder-bin", "undo", "folder-about"}
     JUST_READS = {"list", "file", "links", "link-state", "space", "apps", "rule-preview", "rules", "at", "open", "open-with", "open-app", "archive", "folder-about"}
     # On the main lane, the same one of these asked again before the first was answered (the window
@@ -3999,7 +4065,7 @@ def app():
                     held = rest
             else:
                 batch = [work.get()]
-                while name != "paste":
+                while name not in ("paste", "program", "run"):
                     try:
                         batch.append(work.get_nowait())
                     except Empty:
@@ -4035,7 +4101,7 @@ def app():
         except ValueError:
             continue
         cmd = req.get("cmd")
-        lanes["paste" if cmd in LIKE_PASTE else cmd if cmd in OWN_LANE else "main"].put(req)
+        lanes["paste" if cmd in LIKE_PASTE else "run" if cmd in LIKE_RUN else cmd if cmd in OWN_LANE else "main"].put(req)
 
 
 CLI_HELP = """files-plus: lets any app use the tags, links and recycle bin of Files Plus.

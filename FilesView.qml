@@ -110,9 +110,11 @@ AppWindow {
 			if (!m.file) { root.say("Files Plus doesn't keep that file"); return; }
 			root.view = "all"; root.filters = []; search.text = "";
 			root.picked = -1;
-			root.open(m.file);
+			root.fromOutside = true;
+			root.open(m.file, false);
 		});
 	}
+	property bool fromOutside: false // another app asked to show the file: a program is shown, never started
 	function revealPath(path: string): void {
 		if (!path) return;
 		backend.ask("at", { path: path }, m => {
@@ -284,9 +286,12 @@ AppWindow {
 	// (`here`: stepping through files in the viewer, which shows even those, without starting apps)
 	property bool noApp: false
 	function open(fid: int, here: bool): void {
+		const outside = fromOutside;
+		fromOutside = false;
 		select(fid);
 		backend.ask("open", { file: fid, here: !!here }, m => {
 			if (m.error) { root.say(m.error); return; }
+			if (m.program && !outside) { runner.ask(fid, m.program); return; }
 			if (m.outside) { root.say(`Files Plus can't show this kind of file, so it's opening in ${m.outside}`); return; }
 			root.noApp = !!m.noApp;
 			root.page = "viewer";
@@ -457,6 +462,13 @@ AppWindow {
 	function fileMenu(fid: int, x: real, y: real): void {
 		if (fid < 0) { hereMenu(x, y); return; }
 		if (!chosen[fid]) { chosen = {}; select(fid); }
+		// it may be a program, which the menu can run: asked first, unless it's plainly something else
+		const it = rowOf(fid);
+		if (it && targets().length === 1 && it.binned <= 0 && !["image", "video", "audio", "document", "archive"].includes(it.kind))
+			backend.ask("program", { file: fid }, m => { if (root.chosen[fid] || root.picked === fid) root.fileMenuWith(fid, x, y, m.program ?? null); });
+		else fileMenuWith(fid, x, y, null);
+	}
+	function fileMenuWith(fid: int, x: real, y: real, program: var): void {
 		const row = rowOf(fid), fids = targets(), paths = pathsOf(fids), one = fids.length === 1;
 		if (!row) return;
 		if (row.binned > 0) {
@@ -465,9 +477,14 @@ AppWindow {
 			return;
 		}
 		const archives = paths.every(isArchive), inVault = vaults.vaultAt(view), up = row.path.replace(/\/[^/]*$/, "") || "/";
+		const runs = program && !program.why ? program : null, script = program?.kind === "script";
 		menu.open([
-			one && { text: "Open", icon: "play", keys: "Enter", act: () => root.open(fid, false) },
-			one && { text: "Open in its usual app", icon: "open", act: () => root.openInApp(fid) },
+			runs && !script && { text: "Run", icon: "play", keys: "Enter", act: () => root.open(fid, false) },
+			one && (!runs || script) && { text: "Open", icon: "play", keys: "Enter", act: () => root.open(fid, false) },
+			runs && { text: "Run in a terminal", icon: "code", act: () => runner.inTerminal(fid) },
+			runs && !runs.added && { text: "Add to the Start menu…", icon: "plus", act: () => runner.add(fid, runs) },
+			runs?.added && { text: "Remove from the Start menu", icon: "close", act: () => runner.remove(fid, runs) },
+			one && (!runs || script) && { text: "Open in its usual app", icon: "open", act: () => root.openInApp(fid) },
 			one && folderHere !== up && { text: "Show in its folder", icon: "folder", act: () => root.revealPath(row.path) },
 			"-",
 			archives && { text: "Extract here", icon: "box", act: () => root.extract(paths, "", "") },
@@ -580,8 +597,13 @@ AppWindow {
 	// gio, not xdg-open: outside KDE, xdg-open judges a file by what is in it, so a note (.nt) looks like a zip
 	function outside(path: string): void { Quickshell.execDetached(["gio", "open", path]); }
 	function openInApp(fid: int): void {
-		backend.ask("open-app", { file: fid }, m => { if (m.error) root.say(m.error); else root.say(`Opening in ${m.app}`); });
+		backend.ask("open-app", { file: fid }, m => {
+			if (m.error) root.say(m.error);
+			else if (m.program) runner.ask(fid, m.program);
+			else root.say(`Opening in ${m.app}`);
+		});
 	}
+	function runs(file: var): bool { return !!file?.program && !file.program.why && file.program.kind !== "script"; }
 	function openWith(app: string): void { backend.ask("open-with", { file: picked, app: app }, m => { if (m.error) root.say(m.error); }); }
 	// Deleting moves a file to the recycle bin: it keeps its tags, links and prominence until it is deleted for good.
 	function toBin(fid: int): void { binMany([fid]); }
@@ -786,7 +808,7 @@ AppWindow {
 			// Double-clicking shows a file in Files Plus; Open opens it in its usual app (VLC for a video, ...)
 			PillButton {
 				height: 34
-				text: "Open"
+				text: root.file && !root.many && root.runs(root.file) ? "Run" : "Open"
 				icon: "play"
 				strong: true
 				enabled: root.picked >= 0 && !root.many
@@ -969,6 +991,8 @@ AppWindow {
 	}
 	FilesMenu { id: menu; onClosed: root.forceActiveFocus() }
 	FilesNamer { id: namer; onClosed: root.forceActiveFocus() }
+	FilesRun { id: runner; app: root; namer: namer; middle: sureMiddle; onClosed: root.forceActiveFocus() }
+	readonly property alias runner: runner
 	FilesAbout { id: about; app: root; onClosed: root.forceActiveFocus() }
 	// "Open with": the apps that open this kind of file, the usual one first
 	FilesPopup {

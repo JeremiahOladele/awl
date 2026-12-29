@@ -392,11 +392,21 @@ Item {
 				FileThumb { anchors.horizontalCenter: parent.horizontalCenter; width: 160; height: 160; thumb: root.file?.thumb ?? ""; kind: root.file?.kind ?? "other"; ext: root.file?.ext ?? ""; fit: true }
 				Text {
 					anchors.horizontalCenter: parent.horizontalCenter
-					text: root.app.noApp ? "Files Plus can't show this kind of file, and no app on this computer says it opens it." : "Files Plus can't show this kind of file."
+					width: Math.min(implicitWidth, 420)
+					wrapMode: Text.Wrap
+					horizontalAlignment: Text.AlignHCenter
+					text: root.file?.program ? root.file.program.why || "This is a program." : root.app.noApp ? "Files Plus can't show this kind of file, and no app on this computer says it opens it." : "Files Plus can't show this kind of file."
 					color: Theme.textDim
 					font.pixelSize: 14
 				}
-				PillButton { visible: !root.app.noApp; anchors.horizontalCenter: parent.horizontalCenter; text: "Open in its usual app"; icon: "open"; strong: true; onClicked: root.app.outside(root.file.path) }
+				Row {
+					visible: root.app.runs(root.file)
+					anchors.horizontalCenter: parent.horizontalCenter
+					spacing: 8
+					PillButton { visible: !root.file?.program?.added; text: "Add to the Start menu"; icon: "plus"; onClicked: root.app.runner.add(root.file.id, root.file.program) }
+					PillButton { text: "Run"; icon: "play"; strong: true; onClicked: root.app.openInApp(root.file.id) }
+				}
+				PillButton { visible: !root.app.noApp && !root.file?.program; anchors.horizontalCenter: parent.horizontalCenter; text: "Open in its usual app"; icon: "open"; strong: true; onClicked: root.app.outside(root.file.path) }
 			}
 		}
 	}

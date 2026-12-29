@@ -389,6 +389,12 @@ Item {
 					Mark { icon: "star"; on: Apps.favorites.includes(row.modelData.id); onClicked: Apps.toggleFavorite(row.modelData.id) }
 					// Your own icon for it: on when it has one, and then a click goes back to the app's own
 					Mark { icon: "picture"; on: !!Apps.own[row.modelData.id]; onClicked: Apps.own[row.modelData.id] ? Apps.clearIcon(row.modelData.id) : Apps.pickIcon(row.modelData.id) }
+					// A program put here from Files Plus: out of the Start menu again (its file stays)
+					Mark {
+						visible: String(row.modelData.id ?? "").startsWith("awl-program-")
+						icon: "close"
+						onClicked: Quickshell.execDetached(["python3", Quickshell.shellPath("scripts/programs.py"), "remove", row.modelData.id])
+					}
 				}
 			}
 
