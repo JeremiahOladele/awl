@@ -207,7 +207,7 @@ Item {
 			Text {
 				width: parent.width
 				wrapMode: Text.Wrap
-				text: "Keep what's in it by moving it back out first: each file goes back to the folder it came from."
+				text: "Keep what's in it by moving it back out first: each file goes back to the folder it came from. Files you deleted in it go with the vault."
 					+ (root.deleting && !root.deleting.open ? " The vault opens first." : "")
 				color: Theme.textDim
 				font.pixelSize: 12

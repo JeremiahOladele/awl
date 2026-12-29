@@ -279,6 +279,9 @@ def lock_all(force=False, only_gone=False):
 # Where each file came from, kept inside the vault itself (so scrambled with it when it's locked):
 # {name in the vault: the folder it was moved in from}
 FROM = ".awl-came-from.json"
+BIN = ".awl-bin"  # what was deleted in it (files.py): it stays in the vault when everything else is taken out
+TAGS = ".awl-tags.json"  # the tags of the files in it (files.py)
+OURS = (FROM, FROM + ".new", BIN, TAGS, TAGS + ".new")
 
 
 def came_from(where):
@@ -337,12 +340,12 @@ def take(vid, paths):
         fail("Open the vault first.")
     where = mount_of(v)
     if not paths:
-        paths = [os.path.join(where, n) for n in sorted(os.listdir(where)) if n not in (FROM, FROM + ".new")]
+        paths = [os.path.join(where, n) for n in sorted(os.listdir(where)) if n not in OURS]
     kept = came_from(where)
     moved, problems = [], []
     for p in paths:
         p = os.path.abspath(os.path.expanduser(p))
-        if not p.startswith(where + "/") or os.path.basename(p) in (FROM, FROM + ".new"):
+        if not p.startswith(where + "/") or os.path.relpath(p, where).split(os.sep)[0] in OURS:
             continue
         top = os.path.relpath(p, where).split(os.sep)[0]  # a file in a folder in the vault goes where that folder came from
         back = kept.get(top) if top == os.path.basename(p) else None

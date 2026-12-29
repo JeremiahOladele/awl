@@ -161,6 +161,12 @@ def drives_top():
 VAULTS = (os.environ.get("AWL_VAULTS") or os.path.join(os.path.expanduser("~"), "Vaults")).rstrip("/")
 
 
+# Files deleted in a vault stay in it, scrambled when it's locked like everything else there: each in a
+# folder of its own, VAULT/.awl-bin/KEY/NAME, with KEY.json beside it saying where it was, when it was
+# deleted and the tags you gave it. The list of the recycle bin has them while the vault is open.
+VAULT_BIN = ".awl-bin"
+
+
 def in_vault(path):
     return (path or "").startswith(VAULTS + "/")
 
@@ -237,6 +243,7 @@ def drives(db):
     if new:
         known = known + new
         set_setting(db, "drives", known)
+        PRESENT = PRESENT - set(new)  # a vault locked and opened again before this window looked: read it again
     locked = [d for d in known if in_vault(d) and not is_drive(d)]
     if locked:  # a vault was locked: nothing about what's in it stays here
         for d in locked:
@@ -244,6 +251,8 @@ def drives(db):
         known = [d for d in known if d not in locked]
         set_setting(db, "drives", known)
     now = {d for d in known if is_drive(d)}
+    if any(in_vault(d) for d in PRESENT - now):
+        UNDO.clear()  # what was done in it isn't remembered either
     if now - PRESENT:
         gone = same_drive_again(db, known, sorted(now - PRESENT))
         if gone:
@@ -256,6 +265,8 @@ def drives(db):
     for d in sorted(now - PRESENT):
         try:
             read_drive_tags(db, d)
+            if in_vault(d):
+                read_vault_bin(db, d)
         except Exception as e:  # a tags file that can't be read never stops the rest
             print(f"files: the tags on {d} couldn't be read: {e}", file=sys.stderr)
         if ENGINE:
@@ -354,7 +365,8 @@ def forget_for_good(db, top):
         db.execute("delete from words where rowid=?", (r["id"],))
         db.execute("delete from files where id=?", (r["id"],))
         drop_thumb(r["id"])
-    if rows:
+    folders = db.execute("delete from binned_folders where path like ? escape '\\'", (like,)).rowcount
+    if rows or folders:
         db.execute("pragma wal_checkpoint(truncate)")  # and out of the write-ahead log too
 
 
@@ -572,7 +584,7 @@ def level_of(db, folder, dots=False):
     for e in entries:
         try:
             if e.is_dir(follow_symlinks=False):
-                if (dots or not e.name.startswith(".")) and e.name not in SKIP_DIRS and e.name not in ("System Volume Information", "$RECYCLE.BIN", "lost+found"):
+                if (dots or not e.name.startswith(".")) and e.name not in SKIP_DIRS and e.name not in ("System Volume Information", "$RECYCLE.BIN", "lost+found", VAULT_BIN):
                     subs.append(e)
             elif inside and e.is_file(follow_symlinks=False) and (wanted(e.name) or dots and not e.name.endswith(SKIP_ENDS)):
                 names.add(e.path)
@@ -603,7 +615,15 @@ def level_of(db, folder, dots=False):
 # ---------------------------------------------------------------------------------------- storage
 
 def connect():
+    """The list of files, made or brought up to date first. One at a time: on a new computer the engine
+    and a window start together, and both would add the same parts to it."""
     os.makedirs(DATA, exist_ok=True)
+    with open(DB + ".lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        return connect_now()
+
+
+def connect_now():
     db = sqlite3.connect(DB, timeout=10, isolation_level=None, check_same_thread=False)
     # Changes made together start with "begin immediate", which waits for another window or the engine
     # to finish. A plain "begin" that reads first and writes later fails at once ("database is locked").
@@ -613,6 +633,7 @@ def connect():
     db.execute("pragma journal_mode=wal")
     db.execute("pragma synchronous=normal")
     db.execute("pragma foreign_keys=on")
+    db.execute("pragma secure_delete=on")  # what goes is written over: names of files in a vault, once it's locked
     db.executescript("""
     create table if not exists files(id integer primary key, path text unique, name text, ext text, size integer,
         mtime real, kind text, added real, score integer default 0, last real, state integer default 0,
@@ -665,9 +686,16 @@ def connect():
         db.execute("alter table files add column hidden integer default 0")  # hidden in Files Plus (the Hidden view shows them)
     if "browsed" not in [c[1] for c in db.execute("pragma table_info(files)")]:
         db.execute("alter table files add column browsed integer default 0")  # added by looking in a folder Files Plus doesn't read
-    late = [r[0] for r in db.execute("select id from files where path like '%/.%' and id not in "
+    late = [r[0] for r in db.execute("select id from files where binned is null and path like '%/.%' and id not in "
                                      "(select file from file_tags ft join tags t on t.id=ft.tag where t.source='dots')")]
     tag_dotted(db, late)  # dot files found before the .hidden tag existed
+    if not db.execute("select 1 from words_config where k='secure-delete' and v=1").fetchone():
+        # Otherwise a deleted file's name stays in the search index, only marked as gone, until it's tidied
+        db.execute("insert into words(words, rank) values('secure-delete', 1)")
+    if not setting(db, "dotsPut"):  # once: files in the recycle bin had got that tag, as the bin itself is in a dot folder
+        db.execute("""delete from file_tags where source='dots' and file in (select f.id from file_tags ft join files f on f.id=ft.file
+                      where ft.source='dots' and case when f.binned is null then f.path else f.origin end not like '%/.%')""")
+        set_setting(db, "dotsPut", True)
     if "made_by" not in [c[1] for c in db.execute("pragma table_info(links)")]:
         db.execute("alter table links add column made_by text default ''")
     if not db.execute("select 1 from tags limit 1").fetchone():
@@ -2059,12 +2087,111 @@ def folder_tag(db, folder, name=None, source="folder"):
     return tid
 
 
+def bin_place(path, name):
+    """The folder a deleted file or folder goes in: in the recycle bin, or in the vault's own."""
+    vault, _, rest = path[len(VAULTS) + 1:].partition("/") if in_vault(path) else ("", "", "")
+    if rest:
+        return os.path.join(VAULTS, vault, VAULT_BIN, secrets.token_hex(8))
+    return os.path.join(BIN, name)
+
+
+def vault_bin_item(path):
+    """The folder in a vault's recycle bin that a deleted file is in, or "" when it isn't in one."""
+    if not in_vault(path):
+        return ""
+    vault, _, rest = path[len(VAULTS) + 1:].partition("/")
+    top, _, rest = rest.partition("/")
+    return os.path.join(VAULTS, vault, VAULT_BIN, rest.split("/")[0]) if top == VAULT_BIN and rest else ""
+
+
+def vault_bin_note(db, place, path, ids):
+    """Writes down, in the vault, where something deleted was and the tags you gave it (ids: {path: file id})."""
+    vault = os.path.dirname(os.path.dirname(place))
+    tags = {}
+    for p, fid in ids.items():
+        names = [tag_path(db, t[0]) for t in db.execute("select tag from file_tags where file=? and (source='you' or source like 'app%')", (fid,))]
+        if names:
+            tags[p[len(path):].lstrip("/")] = names
+    with open(place + ".json", "w") as f:
+        json.dump({"from": path[len(vault) + 1:], "at": time.time(), "tags": tags}, f)
+
+
+def vault_bin_done(place):
+    """Something left a vault's recycle bin: once all of it is gone, so is what was written about it."""
+    if place and not os.path.isdir(place):
+        try:
+            os.remove(place + ".json")
+        except OSError:
+            pass
+
+
+def read_vault_bin(db, mount):
+    """A vault was opened: what was deleted in it is in the recycle bin's list again. Files deleted
+    before vaults had a recycle bin of their own sit in the ordinary one: they move into the vault."""
+    mount = mount.rstrip("/")
+    for r in db.execute("select id, path, origin from files where binned is not null and origin >= ? and origin < ?", (mount + "/", mount + "0")).fetchall():
+        if in_vault(r["path"]) or not os.path.isfile(r["path"]):
+            continue
+        place = bin_place(r["origin"], "")
+        os.makedirs(place)
+        vault_bin_note(db, place, r["origin"], {r["origin"]: r["id"]})
+        new = os.path.join(place, os.path.basename(r["path"]))
+        carry(r["path"], new)
+        db.execute("update files set path=? where id=?", (new, r["id"]))
+        try:
+            os.rmdir(os.path.dirname(r["path"]))
+        except OSError:
+            pass
+    top = os.path.join(mount, VAULT_BIN)
+    try:
+        notes = [n for n in sorted(os.listdir(top)) if n.endswith(".json")]
+    except OSError:
+        return
+    for n in notes:
+        place = os.path.join(top, n[:-5])
+        try:
+            with open(os.path.join(top, n)) as f:
+                note = json.load(f)
+            inside = os.listdir(place)
+            was, at, tags = str(note["from"]), float(note["at"]), dict(note.get("tags") or {})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if len(inside) != 1 or not was or was.startswith("/") or ".." in was.split("/"):
+            continue
+        path, origin = os.path.join(place, inside[0]), os.path.join(mount, was)
+        whole = os.path.isdir(path) and not os.path.islink(path)
+        found = list(walk([path])) if whole else [(path, os.lstat(path))]
+        db.execute("begin immediate")
+        try:
+            if whole and not db.execute("select 1 from binned_folders where path=?", (path,)).fetchone():
+                db.execute("insert into binned_folders(origin, path, at, files) values(?,?,?,?)", (origin, path, at, len(found)))
+            for p, st in found:
+                if db.execute("select 1 from files where path=?", (p,)).fetchone():
+                    continue  # another window was quicker
+                rel = p[len(path):].lstrip("/")
+                name = os.path.basename(p)
+                fid = db.execute("insert into files(path, name, ext, size, mtime, kind, added, binned, origin) values(?,?,?,?,?,?,?,?,?)",
+                                 (p, name, ext_of(name), st.st_size, st.st_mtime, EXT_KIND.get(ext_of(name), "other"), time.time(), at,
+                                  origin + p[len(path):])).lastrowid
+                db.execute("insert into words(rowid, name, body) values(?,?,'')", (fid, spaced(name)))
+                for t in tags.get(rel) or []:
+                    if isinstance(t, str) and t.strip():
+                        db.execute("insert or ignore into file_tags(file, tag, source) values(?,?,'you')", (fid, tag_named(db, t)))
+            db.execute("commit")
+        except Exception:
+            db.execute("rollback")
+            raise
+
+
 def to_bin(db, fid):
+    """Where it is now, or "" when there was nothing to delete."""
     r = db.execute("select path from files where id=? and binned is null", (fid,)).fetchone()
     if not r:
-        return False
-    place = os.path.join(BIN, str(fid))
+        return ""
+    place = bin_place(r["path"], str(fid))
     os.makedirs(place, exist_ok=True)
+    if in_vault(place):
+        vault_bin_note(db, place, r["path"], {r["path"]: fid})
     dest = os.path.join(place, os.path.basename(r["path"]))
     # Marked first, so the watcher sees the file leave and doesn't forget it.
     db.execute("update files set binned=?, origin=?, path=? where id=?", (time.time(), r["path"], dest, fid))
@@ -2075,8 +2202,13 @@ def to_bin(db, fid):
             shutil.move(r["path"], dest)
         except OSError:
             db.execute("update files set binned=null, origin=null, path=? where id=?", (r["path"], fid))
+            try:
+                os.rmdir(place)
+            except OSError:
+                pass
+            vault_bin_done(vault_bin_item(dest))
             raise
-    return True
+    return dest
 
 
 def from_bin(db, fid):
@@ -2099,6 +2231,9 @@ def from_bin(db, fid):
         os.rmdir(os.path.dirname(r["path"]))
     except OSError:
         pass
+    if in_vault(dest):
+        vault_bin_done(vault_bin_item(r["path"]))
+        apply_rules(db, [fid])  # its automatic tags went when the vault was locked
     return dest
 
 
@@ -2142,6 +2277,7 @@ def delete_for_good(db, fid):
         os.rmdir(os.path.dirname(r["path"]))
     except OSError:
         pass
+    vault_bin_done(vault_bin_item(r["path"]))
     db.execute("delete from words where rowid=?", (fid,))
     db.execute("delete from files where id=?", (fid,))
     drop_thumb(fid)
@@ -2217,12 +2353,10 @@ def folder_to_bin(db, path):
     if os.path.islink(path) or not os.path.isdir(path):
         raise ValueError("That folder isn't there any more.")
     why = keep_watched(db, path)
-    if in_vault(path):  # the recycle bin isn't locked
-        why = why or "It's in a vault, and the recycle bin isn't locked. Take it out of the vault first."
     if why:
         raise ValueError(why)
     fid = db.execute("insert into binned_folders(origin, path, at) values(?,'',?)", (path, time.time())).lastrowid
-    place = os.path.join(BIN, f"folder-{fid}")
+    place = bin_place(path, f"folder-{fid}")
     dest = os.path.join(place, os.path.basename(path))
     rows = at_or_in(db, path)
 
@@ -2235,6 +2369,8 @@ def folder_to_bin(db, path):
                 db.execute("update files set binned=null, origin=null, path=? where id=?", (r["path"], r["id"]))
         db.execute("commit")
     os.makedirs(place, exist_ok=True)
+    if in_vault(place):
+        vault_bin_note(db, place, path, {r["path"]: r["id"] for r in rows})
     mark(True)
     try:
         carry(path, dest)
@@ -2242,11 +2378,12 @@ def folder_to_bin(db, path):
         if not os.path.isdir(dest):
             mark(False)
             os.rmdir(place)
+            vault_bin_done(vault_bin_item(dest))
             db.execute("delete from binned_folders where id=?", (fid,))
             raise
         # all of it is in the bin; some of the old one couldn't be removed
     db.execute("update binned_folders set path=?, files=? where id=?", (dest, len(rows), fid))
-    return fid
+    return dest
 
 
 def folder_from_bin(db, fid):
@@ -2270,6 +2407,10 @@ def folder_from_bin(db, fid):
         os.rmdir(os.path.dirname(r["path"]))
     except OSError:
         pass
+    if in_vault(dest):
+        vault_bin_done(vault_bin_item(r["path"]))
+        if rows:
+            apply_rules(db, [f["id"] for f in rows])
     return dest
 
 
@@ -2280,8 +2421,9 @@ def folder_for_good(db, fid):
     place = os.path.dirname(r["path"])
     for f in at_or_in(db, r["path"], binned=True):
         delete_for_good(db, f["id"])
-    if place == os.path.join(BIN, f"folder-{fid}") and os.path.isdir(place):
+    if (place == os.path.join(BIN, f"folder-{fid}") or place == vault_bin_item(r["path"])) and os.path.isdir(place):
         archive.wipe(place)
+        vault_bin_done(vault_bin_item(r["path"]))
     db.execute("delete from binned_folders where id=?", (fid,))
 
 
@@ -2295,6 +2437,9 @@ def binned_folders(db):
     """The folders in the recycle bin. One whose files were all taken out or deleted one by one is tidied away."""
     out = []
     for r in db.execute("select * from binned_folders where path<>'' order by at desc").fetchall():
+        if in_vault(r["path"]) and not os.path.isdir(r["path"]):  # locked since: it's back when the vault is opened
+            db.execute("delete from binned_folders where id=?", (r["id"],))
+            continue
         if not any(names for _, _, names in os.walk(r["path"])) and r["emptied"]:
             folder_for_good(db, r["id"])
             continue
@@ -2593,7 +2738,7 @@ def descendants(db, tag):
     return ids
 
 
-def tag_named(db, name):
+def tag_called(db, name):
     """The tag called this, any case, "image" for "Images" too: (sql, args, its name) for a search."""
     low = name.lower()
     names = [low, low + "s", low[:-1] if low.endswith("s") and len(low) > 3 else low]
@@ -2652,7 +2797,7 @@ def list_files(db, req):
         args += exts
     query = (req.get("query") or "").strip()
     snippets = {}
-    said = phrase.understand_all(query, lambda name: tag_named(db, name)) if query and req.get("phrases", True) else None
+    said = phrase.understand_all(query, lambda name: tag_called(db, name)) if query and req.get("phrases", True) else None
     if said and (said["chips"] or phrase.parts(query) is not None):  # "pdf from last week": the parts understood are filters
         for sql, a in said["where"]:
             where.append(sql)
@@ -3424,16 +3569,23 @@ def answer_one(db, req):
         db.executemany("update files set hidden=? where id=?", [(1 if req.get("on", True) else 0, f) for f in ids])
         return {"ok": True, "count": len(ids)}
     if cmd == "bin":
-        done = [int(f) for f in req.get("files") or [] if to_bin(db, int(f))]
+        done = [p for f in req.get("files") or [] if (p := to_bin(db, int(f)))]
+
+        def back(db):  # found by where they are: a file's number can be another's after a vault was locked
+            for p in done:
+                r = db.execute("select id from files where path=? and binned is not null", (p,)).fetchone()
+                if r:
+                    from_bin(db, r["id"])
         if done:
-            undoable("deleting " + count_of(len(done), "file"), lambda db: [from_bin(db, f) for f in done])
+            undoable("deleting " + count_of(len(done), "file"), back)
         return {"ok": True, "count": len(done)}
     if cmd == "folder-bin":
         try:
-            fid = folder_to_bin(db, req.get("folder") or "")
+            at = folder_to_bin(db, req.get("folder") or "")
         except (OSError, ValueError, shutil.Error) as e:
             return {"error": why_not(e)}
-        undoable("deleting " + os.path.basename(req["folder"].rstrip("/")), lambda db: folder_from_bin(db, fid))
+        undoable("deleting " + os.path.basename(req["folder"].rstrip("/")), lambda db: [
+            folder_from_bin(db, r["id"]) for r in db.execute("select id from binned_folders where path=?", (at,)).fetchall()])
         return {"ok": True}
     if cmd == "recover":
         if req.get("folder"):
