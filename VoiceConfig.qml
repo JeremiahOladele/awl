@@ -545,6 +545,13 @@ Column {
 		}
 	}
 
+	SettingCard {
+		title: "Take my echo out of calls"
+		about: "For when you hear yourself come back on a call: the other person's speakers play you into their mic. This takes your voice out of what you hear, on your side."
+		help: "It works while an app is on a call (Discord, Flare and other browsers, Zoom and the like) and leaves the sound alone until it hears you come back, which takes it a few seconds. Expect your echo to get much quieter, not to vanish, and to come through more when you both talk at once. It adds about 0.02 seconds to the call. You can switch it during a call."
+		side: Toggle { on: Settings.callEcho; onToggled: on => Settings.set("callEcho", on) }
+	}
+
 	// ---- space: what was downloaded and installed for this, each with its size; delete to free it
 	// (voice/space.py). Models are awl's own files; programs are removed with pacman, in the terminal.
 	property var space: ({ items: [], packages: [] })

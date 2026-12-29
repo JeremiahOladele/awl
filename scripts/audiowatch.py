@@ -74,6 +74,8 @@ class Watch:
                 continue
             if str(props.get("media.role", "")).lower() in SKIP_ROLES:
                 continue
+            if props.get("node.name") == "awl_call_out":  # a call after voice/call-echo.py: its app is here already
+                continue
             self.since.setdefault(oid, now)
             try:
                 pid = int(props.get("application.process.id") or self.clients.get(int(props.get("client.id") or 0)) or 0)

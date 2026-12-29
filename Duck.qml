@@ -162,7 +162,8 @@ Singleton {
 		return loud.includes(n.id) || loudApps.includes(nodeKey(n));
 	}
 	// playback streams (a stream's properties stay empty until it is tracked, so not picked by them)
-	readonly property var streams: Pipewire.nodes.values.filter(n => n.isStream && n.isSink)
+	// (not the call after voice/call-echo.py: its app's own stream is there, it would count twice)
+	readonly property var streams: Pipewire.nodes.values.filter(n => n.isStream && n.isSink && n.name !== "awl_call_out")
 	// A stream's volume arrives only once it is tracked, and reads 0 until then: so they're tracked all
 	// along (not just when lowering starts), and one not loaded yet is left alone (known())
 	PwObjectTracker { objects: Settings.duckAuto || root.active || root.depth > 0 || root.restoring ? root.streams : [] }

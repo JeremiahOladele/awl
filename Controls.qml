@@ -54,7 +54,7 @@ Item {
 	// What apps are playing. The shell's own (wallpaper videos) and Wallpaper Engine's go under Wallpaper.
 	function own(n: var): bool {
 		const p = n.properties;
-		if (n.name === "linux-wallpaperengine") return true;
+		if (n.name === "linux-wallpaperengine" || n.name === "awl_call_out") return true; // (the second: a call after voice/call-echo.py, its app has its own strip)
 		// awl's apps (Notes, Files Plus, Clipper) run as quickshell too, but name their sound
 		const app = String(p["application.name"] ?? "").toLowerCase();
 		if (app && !["quickshell", "qs"].includes(app)) return false;

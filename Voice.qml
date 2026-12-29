@@ -100,6 +100,12 @@ Singleton {
 		// the computer's sound taken out or let through: clean-mic.py follows the setting itself, live,
 		// without a restart (that would take the mic from a call going on)
 	}
+	// Your voice coming back out of the other person's speakers on a call, taken out of what you hear:
+	// it waits for a call, and puts everything back when it's switched off (voice/call-echo.py)
+	Process {
+		command: ["python3", Quickshell.shellPath("voice/call-echo.py")]
+		running: Settings.callEcho
+	}
 	readonly property string mic: cleanUp ? "awl_clean_mic" : ""
 
 	// ---- Lex ----

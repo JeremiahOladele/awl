@@ -6,7 +6,7 @@ import QtQuick
 // wallpaper's own volume. Each app's volume is in the mixer (click the speaker by the volume slider).
 SettingsPage {
 	id: page
-	readonly property var outs: Pipewire.nodes.values.filter(n => n.audio && n.isSink && !n.isStream)
+	readonly property var outs: Pipewire.nodes.values.filter(n => n.audio && n.isSink && !n.isStream && n.name !== "awl_call") // (that one: voice/call-echo.py's)
 	readonly property var ins: Pipewire.nodes.values.filter(n => n.audio && !n.isSink && !n.isStream
 		&& String(n.properties["media.class"] ?? "").startsWith("Audio/Source"))
 	readonly property var sink: Pipewire.defaultAudioSink

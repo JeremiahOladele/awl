@@ -34,7 +34,7 @@ IN = "awl_clipper_mix_in"
 OUT = "awl_clipper_mix"
 LEFT = {"FL", "RL", "SL", "FLC", "TFL", "TRL"}
 RIGHT = {"FR", "RR", "SR", "FRC", "TFR", "TRR"}
-SKIP = ("Clipper", "gpu-screen-recorder", "gsr")  # never mixed in: our own, the recorder
+SKIP = ("Clipper", "gpu-screen-recorder", "gsr", "awl_call")  # never mixed in: our own, the recorder, a call a second time (voice/call-echo.py)
 
 
 def conf():
