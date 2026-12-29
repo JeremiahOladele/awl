@@ -57,7 +57,7 @@ Rectangle {
 		selectionColor: Qt.alpha(Theme.slider, 0.6)
 		Text {
 			visible: !input.text
-			text: root.app.filters.length ? "Search inside these tags" : "Search names, words in files and pictures, or tags: images, png, today"
+			text: root.app.filters.length ? "Search inside these tags" : "Search names and words, or: images, png, today. cats -i finds only pictures"
 			color: Theme.textDim
 			font: input.font
 			elide: Text.ElideRight

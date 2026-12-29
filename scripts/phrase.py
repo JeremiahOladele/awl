@@ -32,6 +32,10 @@ EXT_WORDS = [  # (pattern, endings, chip)
 ]
 PLAIN_EXTS = ("png jpg jpeg gif webp svg heic avif mp3 flac wav ogg opus m4a mp4 mkv mov webm avi pdf docx xlsx pptx odt ods odp "
               "csv zip rar 7z tar iso jar exe msi deb rpm appimage flatpak epub json yaml toml py js ts html css qml md txt").split()
+QUICK = {  # "cats -i": only pictures. The letter -> (kinds, chip)
+    "i": (("image",), "Pictures"), "v": (("video",), "Videos"), "a": (("audio",), "Audio"), "m": (("audio",), "Audio"),
+    "t": (("document", "code"), "Text"),
+}
 MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_name) if m}
 MONTHS.update({m.lower(): i for i, m in enumerate(calendar.month_abbr) if m and m.lower() not in ("may", "mar", "jun", "jan")})
 UNITS = {"b": 1, "kb": 1 << 10, "k": 1 << 10, "mb": MB, "m": MB, "gb": 1 << 30, "g": 1 << 30, "tb": 1 << 40}
@@ -108,6 +112,15 @@ def understand(text, now=None, alone=True):
         if col == "f.last":
             label = "Opened " + label[0].lower() + label[1:]
         chip(m, label, f"{col} >= ? and {col} < ?", (start, end))
+
+    # --- shortcuts: a dash and one letter standing alone; two of them mean either -------------------
+    quick = []
+    for m in re.finditer(r"(?<!\S)-([" + "".join(QUICK) + r"])(?!\S)", low):
+        chip(m, QUICK[m[1]][1])
+        quick += QUICK[m[1]][0]
+    if quick:
+        out["where"].append((f"f.kind in ({','.join('?' * len(quick))})", quick))
+        out["kind"] = quick[0]
 
     # --- when -------------------------------------------------------------------------------
     for m in grab(WHEN + r"(?P<w>today|yesterday)"):
