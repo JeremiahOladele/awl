@@ -14,6 +14,35 @@ AppWindow {
 	property string page: "files" // files, viewer, links, tags, rules, smart, space
 	onPageChanged: if (page === "files") reload()
 	property string view: "all"   // all, recent, untagged, bin, tag:<id>, group:<id>, like:<id>, folder:<path>
+	// ← → like in a browser: the views before this one, and the ones gone back from
+	property var behind: []
+	property var ahead: []
+	property string wasView: "all"
+	property bool walking: false
+	onViewChanged: {
+		if (!walking) { behind = behind.concat([wasView]).slice(-60); ahead = []; }
+		wasView = view;
+	}
+	function walk(to: string): void { walking = true; show(to); walking = false; }
+	readonly property bool canBack: page !== "files" || behind.length > 0
+	function goBack(): void {
+		if (page !== "files") { page = "files"; return; }
+		if (!behind.length) return;
+		const to = behind[behind.length - 1];
+		behind = behind.slice(0, -1);
+		ahead = ahead.concat([view]);
+		walk(to);
+	}
+	function goAhead(): void {
+		if (!ahead.length) return;
+		const to = ahead[ahead.length - 1];
+		ahead = ahead.slice(0, -1);
+		behind = behind.concat([view]);
+		walk(to);
+	}
+	readonly property bool canUp: folderHere !== "" && folderHere !== "/" && folderHere !== Quickshell.env("HOME") && folderHere !== (drive?.mount ?? "")
+	function goUp(): void { if (canUp) show("folder:" + (folderHere.replace(/\/[^/]*$/, "") || "/")); }
+
 	property bool binToo: false    // a search also shows what is in the recycle bin (after the rest)
 	property int inBin: 0          // how many more the search finds in the recycle bin
 	onBinTooChanged: reload()
@@ -302,7 +331,10 @@ AppWindow {
 	}
 	// The folder shown, or "" (All files, a tag... are in no one place, so nothing can be pasted there)
 	readonly property string folderHere: page === "files" && view.startsWith("folder:") ? view.slice(7).replace(/\/$/, "") || "/" : ""
-	property bool pasting: false
+	property int working: 0        // slow jobs going on: a paste, an archive…
+	property string job: "Pasting…"
+	readonly property bool pasting: working > 0
+	function start(what: string): void { job = what; working++; }
 	property bool slow: false // it takes a while: a note says so until it's done
 	onPastingChanged: { slow = false; if (pasting) slowPaste.restart(); else slowPaste.stop(); }
 	Timer { id: slowPaste; interval: 400; onTriggered: root.slow = true }
@@ -311,10 +343,10 @@ AppWindow {
 		if (folderHere) pasteInto(folderHere); else say("Open a folder first, then paste into it");
 	}
 	function pasteInto(folder: string): void {
-		if (pasting) { say("Still pasting the last ones"); return; }
-		pasting = true;
+		if (pasting) { say("Still busy with the last one"); return; }
+		start("Pasting…");
 		backend.ask("paste", { folder: folder }, m => {
-			root.pasting = false;
+			root.working--;
 			const n = m.count ?? 0;
 			if (n && folder === root.folderHere) { root.pasted = m.paths; root.reload(); }
 			if (m.error) root.say((n ? `${n} pasted. ` : "") + m.error);
@@ -322,6 +354,184 @@ AppWindow {
 			else root.say((n === 1 ? `“${m.paths[0].split("/").pop()}”` : `${n} files`) + (m.cut ? " moved to " : " pasted into ") + m.folder);
 		});
 	}
+	// ------------------------------------------------------------ archives, new files, folders, undo
+	function isArchive(path: string): bool { return /[^/]\.(zip|7z|rar|tar|tgz|tbz2?|txz|tzst|cab|iso|gz|bz2|xz|zst|lzma)$/i.test(path); }
+	readonly property bool unpackable: { // everything chosen is an archive
+		if (!file || chosenIds.length > 40 || rows.count === 0) return false;
+		const paths = pathsOf(targets());
+		return paths.length > 0 && paths.every(isArchive);
+	}
+	function nameOf(path: string): string { return "“" + path.split("/").pop() + "”"; }
+	// What was just made: shown and chosen where it is
+	function showMade(folder: string, paths: var): void {
+		if (query || filters.length) { search.text = ""; filters = []; searching.stop(); } // it may not be in what was searched for
+		if (folder !== folderHere) show("folder:" + folder);
+		pasted = paths;
+		reload();
+	}
+	function extract(paths: var, folder: string, password: string): void { extractThen(paths, folder, password, null); }
+	function extractThen(paths: var, folder: string, password: string, done: var): void {
+		if (!paths.length) return;
+		start("Extracting…");
+		backend.ask("extract", { paths: paths, folder: folder, password: password }, m => {
+			root.working--;
+			const locked = m.locked ?? [], n = m.count ?? 0;
+			if (n) {
+				if (peeking) peeking = false;
+				root.showMade(m.folder, m.paths);
+				root.say((n === 1 ? `Extracted ${m.isFolder ? "into" : ""} ${root.nameOf(m.paths[0])}` : `${n} archives extracted`).replace("  ", " ")
+					+ (m.leftOut ? `. ${m.leftOut} unsafe ${m.leftOut === 1 ? "part was" : "parts were"} left out` : ""));
+			}
+			if (locked.length) {
+				if (done) { done(password ? "That isn't its password." : ""); return; }
+				namer.ask({ title: locked.length === 1 ? `${root.nameOf(locked[0])} is locked with a password` : `${locked.length} of these are locked with a password`,
+					button: "Extract", password: true, then: (word, ready) => root.extractThen(locked, folder, word, ready) }, sureMiddle);
+				return;
+			}
+			if (done) done("");
+			if (m.error) root.say(m.error);
+		});
+	}
+	function extractTo(paths: var): void {
+		pickFolder("Extract to which folder?", "Extract here", (paths[0] ?? "").replace(/\/[^/]*$/, ""), folder => root.extract(paths, folder, ""));
+	}
+	function zip(paths: var): void {
+		if (!paths.length) return;
+		start("Zipping…");
+		backend.ask("zip", { paths: paths }, m => {
+			root.working--;
+			if (m.error) { root.say(m.error); return; }
+			root.showMade(m.folder, [m.path]);
+			root.say(`${root.nameOf(m.path)} made` + (m.leftOut ? `. ${m.leftOut} ${m.leftOut === 1 ? "link" : "links"} left out` : ""));
+		});
+	}
+	function makeNew(kind: string): void {
+		const folder = folderHere;
+		if (!folder) { say("Open a folder first, then make it there"); return; }
+		namer.ask({ title: kind === "text" ? "New text file" : "New folder", text: kind === "text" ? "New text file.txt" : "New folder", stem: kind === "text", button: "Make",
+			then: (name, done) => root.backend.ask("new", { folder: folder, name: name, kind: kind }, m => {
+				done(m.error ?? "");
+				if (!m.error) root.showMade(folder, [m.path]);
+			}) }, sureMiddle);
+	}
+	function renameFile(): void {
+		if (!file || many) return;
+		const fid = file.id;
+		namer.ask({ title: "Rename", text: file.name, stem: true, button: "Rename",
+			then: (name, done) => root.backend.ask("rename", { file: fid, name: name }, m => { done(m.error ?? ""); if (!m.error) { root.say("Renamed"); root.reload(); } }) }, sureMiddle);
+	}
+	// A folder that was renamed or went away: the views of it, now and before, follow
+	function folderGone(old: string, now: string): void {
+		const fix = v => v === "folder:" + old || v.startsWith("folder:" + old + "/") ? (now ? "folder:" + now + v.slice(7 + old.length) : "folder:" + old.replace(/\/[^/]*$/, "")) : v;
+		behind = behind.map(fix);
+		ahead = ahead.map(fix);
+		if (fix(view) !== view) walk(fix(view)); else reload();
+	}
+	function renameFolder(folder: string): void {
+		namer.ask({ title: "Rename the folder", text: folder.split("/").pop(), button: "Rename",
+			then: (name, done) => root.backend.ask("folder-rename", { folder: folder, name: name }, m => { done(m.error ?? ""); if (!m.error) { root.say("Renamed"); root.folderGone(folder, m.path); } }) }, sureMiddle);
+	}
+	function binFolder(folder: string): void {
+		start("Deleting…");
+		backend.ask("folder-bin", { folder: folder }, m => {
+			root.working--;
+			if (m.error) { root.say(m.error); return; }
+			root.say(`${root.nameOf(folder)} moved to the recycle bin`);
+			root.folderGone(folder, "");
+		});
+	}
+	function undo(): void {
+		start("Undoing…");
+		backend.ask("undo", {}, m => {
+			root.working--;
+			root.say(m.error ?? `Undone: ${m.what}`);
+			root.chosen = {};
+			root.picked = -1; root.file = null;
+			root.reload();
+		});
+	}
+	function terminalIn(folder: string): void { Quickshell.execDetached({ command: ["qs", "-p", Quickshell.shellPath("Terminal.qml")], environment: { AWL_CWD: folder } }); }
+
+	// ------------------------------------------------------------------------- right-click menus
+	function rowOf(fid: int): var { for (let i = 0; i < rows.count; i++) if (rows.get(i).fid === fid) return rows.get(i); return null; }
+	function fileMenu(fid: int, x: real, y: real): void {
+		if (fid < 0) { hereMenu(x, y); return; }
+		if (!chosen[fid]) { chosen = {}; select(fid); }
+		const row = rowOf(fid), fids = targets(), paths = pathsOf(fids), one = fids.length === 1;
+		if (!row) return;
+		if (row.binned > 0) {
+			menu.open([{ text: "Recover", icon: "undo", act: () => root.recover(fids) },
+				{ text: "Delete forever", icon: "trash", danger: true, act: () => root.forgetForGood(fids) }], x, y);
+			return;
+		}
+		const archives = paths.every(isArchive), inVault = vaults.vaultAt(view), up = row.path.replace(/\/[^/]*$/, "") || "/";
+		menu.open([
+			one && { text: "Open", icon: "play", keys: "Enter", act: () => root.open(fid, false) },
+			one && { text: "Open in its usual app", icon: "open", act: () => root.openInApp(fid) },
+			one && folderHere !== up && { text: "Show in its folder", icon: "folder", act: () => root.revealPath(row.path) },
+			"-",
+			archives && { text: "Extract here", icon: "box", act: () => root.extract(paths, "", "") },
+			archives && { text: "Extract to…", icon: "folder", act: () => root.extractTo(paths) },
+			{ text: one ? "Compress to zip" : `Compress ${fids.length} to zip`, icon: "compress", act: () => root.zip(paths) },
+			"-",
+			{ text: "Cut", icon: "cut", keys: "Ctrl+X", act: () => root.cutFiles(paths) },
+			{ text: "Copy", icon: "copy", keys: "Ctrl+C", act: () => root.copyFiles(paths) },
+			folderHere && { text: "Paste", icon: "paste", keys: "Ctrl+V", off: pasting, act: () => root.pasteInto(root.folderHere) },
+			{ text: one ? "Copy path" : "Copy paths", icon: "link", keys: "Ctrl+Shift+C", act: () => root.copyPath(paths.join("\n")) },
+			"-",
+			{ text: "Move to…", icon: "move", act: () => root.moveTo(fids) },
+			one && { text: "Rename", icon: "edit", keys: "F2", act: () => root.renameFile() },
+			{ text: view === "hidden" ? "Unhide" : "Hide", icon: view === "hidden" ? "eye" : "eye-off", act: () => root.hideMany(fids, root.view !== "hidden") },
+			inVault && { text: "Take out of the vault", icon: "unlock", act: () => vaults.takeOut(inVault, paths, null) },
+			"-",
+			{ text: one ? "Delete" : `Delete ${fids.length}`, icon: "trash", keys: "Del", danger: true, act: () => root.binMany(fids) }
+		], x, y);
+	}
+	function hereMenu(x: real, y: real): void { // on nothing: about the folder shown
+		const f = folderHere;
+		menu.open([
+			f && { text: "New folder", icon: "plus", keys: "Ctrl+Shift+N", act: () => root.makeNew("folder") },
+			f && { text: "New text file", icon: "file", act: () => root.makeNew("text") },
+			"-",
+			f && { text: "Paste", icon: "paste", keys: "Ctrl+V", off: pasting, act: () => root.pasteInto(f) },
+			{ text: "Undo", icon: "undo", keys: "Ctrl+Z", act: () => root.undo() },
+			{ text: "Select all", icon: "check", keys: "Ctrl+A", off: !rows.count, act: () => root.chooseAll() },
+			{ text: "Refresh", icon: "restart", keys: "F5", act: () => root.reload() },
+			"-",
+			f && { text: "Open a terminal here", icon: "code", act: () => root.terminalIn(f) },
+			f && { text: "Copy path", icon: "link", act: () => root.copyPath(f) },
+			f && { text: "Properties", icon: "info", act: () => about.about(f, sureMiddle) }
+		], x, y);
+	}
+	function folderMenu(f: string, x: real, y: real): void { // a folder, or a part of where it is
+		menu.open([
+			f !== folderHere && { text: "Open", icon: "folder", act: () => root.show("folder:" + f) },
+			{ text: "Open in a new window", icon: "window", act: () => root.newWindow(f) },
+			"-",
+			{ text: "Cut", icon: "cut", act: () => root.cutFiles([f]) },
+			{ text: "Copy", icon: "copy", act: () => root.copyFiles([f]) },
+			{ text: "Paste into it", icon: "paste", off: pasting, act: () => root.pasteInto(f) },
+			{ text: "Copy path", icon: "link", act: () => root.copyPath(f) },
+			"-",
+			{ text: "Compress to zip", icon: "compress", act: () => root.zip([f]) },
+			{ text: "Rename", icon: "edit", act: () => root.renameFolder(f) },
+			{ text: "Open a terminal here", icon: "code", act: () => root.terminalIn(f) },
+			{ text: "Properties", icon: "info", act: () => about.about(f, sureMiddle) },
+			"-",
+			{ text: "Delete", icon: "trash", danger: true, act: () => root.binFolder(f) }
+		], x, y);
+	}
+	function binnedFolderMenu(f: var, x: real, y: real): void {
+		menu.open([
+			{ text: "Recover", icon: "undo", act: () => {
+				root.start("Recovering…");
+				root.backend.ask("recover", { folder: f.binned }, m => { root.working--; root.say(m.error ?? `Recovered to ${FilesLook.tilde(m.path)}`); root.chosen = {}; root.picked = -1; root.file = null; root.reload(); });
+			} },
+			{ text: "Copy where it was", icon: "link", act: () => root.copyPath(f.origin) },
+			{ text: "Delete forever", icon: "trash", danger: true, act: () => root.forgetForGood(f) }
+		], x, y);
+	}
+
 	// Another window, on its own (a folder: showing it)
 	function newWindow(folder: string): void { Quickshell.execDetached([Quickshell.shellPath("scripts/files-plus"), "open"].concat(folder ? [folder] : [])); }
 	// Moving to another folder: the folder picker chooses where (starting in the folder shown, or the
@@ -396,7 +606,7 @@ AppWindow {
 		});
 	}
 	function recover(fids: var): void {
-		backend.ask("recover", { files: fids }, m => { root.say(m.count === 1 ? "Recovered" : `${m.count} files recovered`); root.reload(); });
+		backend.ask("recover", fids === "all" ? { all: true } : { files: fids }, m => { root.say(m.count === 1 ? "Recovered" : `${m.count} files recovered`); root.reload(); });
 	}
 	property var doomed: [] // waiting for "Delete forever" to be confirmed
 	function forgetForGood(fids: var): void { doomed = fids; sure.show(fids === "all" ? sureAnchor : sureMiddle); }
@@ -432,6 +642,17 @@ AppWindow {
 		else if (event.key === Qt.Key_C && (event.modifiers & Qt.ControlModifier) && page === "files" && targets().length) { copyFiles(pathsOf(targets())); event.accepted = true; }
 		else if (event.key === Qt.Key_X && (event.modifiers & Qt.ControlModifier) && page === "files" && targets().length && !pickedBinned) { cutFiles(pathsOf(targets())); event.accepted = true; }
 		else if (event.key === Qt.Key_V && (event.modifiers & Qt.ControlModifier) && page === "files") { pasteHere(); event.accepted = true; }
+		else if (event.key === Qt.Key_N && (event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)) { makeNew("folder"); event.accepted = true; }
+		else if (event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier) && page === "files") { undo(); event.accepted = true; }
+		else if (event.key === Qt.Key_F2 && page === "files" && picked >= 0 && !pickedBinned) { renameFile(); event.accepted = true; }
+		else if (event.key === Qt.Key_F5) { reload(); event.accepted = true; }
+		else if (event.key === Qt.Key_Menu || event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+			if (page === "files") fileMenu(picked, width / 2 - 126, height / 3);
+			event.accepted = true;
+		}
+		else if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Back || event.key === Qt.Key_Left && (event.modifiers & Qt.AltModifier)) { goBack(); event.accepted = true; }
+		else if (event.key === Qt.Key_Forward || event.key === Qt.Key_Right && (event.modifiers & Qt.AltModifier)) { goAhead(); event.accepted = true; }
+		else if (event.key === Qt.Key_Up && (event.modifiers & Qt.AltModifier)) { goUp(); event.accepted = true; }
 		else if (event.key === Qt.Key_N && (event.modifiers & Qt.ControlModifier)) { newWindow(folderHere); event.accepted = true; }
 		else if (event.key === Qt.Key_Space && page === "files" && (peeking || picked >= 0)) { peeking = !peeking; event.accepted = true; }
 		else if (event.key === Qt.Key_Escape) {
@@ -506,6 +727,31 @@ AppWindow {
 			Icon { name: "folder"; size: 22; color: Theme.slider; anchors.verticalCenter: parent.verticalCenter }
 			Text { text: "Files Plus"; color: Theme.text; font { pixelSize: 16; weight: Font.Bold } anchors.verticalCenter: parent.verticalCenter }
 		}
+		Row {
+			x: 236 - width - 4
+			anchors.verticalCenter: parent.verticalCenter
+			Repeater {
+				model: [["left", "Back"], ["right", "Forward"], ["up", "Up a folder"]]
+				Rectangle {
+					required property var modelData
+					readonly property bool can: modelData[0] === "left" ? root.canBack : modelData[0] === "right" ? root.ahead.length > 0 && root.page === "files" : root.canUp
+					width: 28
+					height: 30
+					radius: 9
+					opacity: can ? 1 : 0.3
+					color: Qt.alpha(Theme.text, can && stepHit.containsMouse ? 0.1 : 0)
+					Icon { anchors.centerIn: parent; name: modelData[0]; size: 16 }
+					MouseArea {
+						id: stepHit
+						anchors.fill: parent
+						hoverEnabled: true
+						cursorShape: parent.can ? Qt.PointingHandCursor : Qt.ArrowCursor
+						onClicked: if (parent.can) { if (modelData[0] === "left") root.goBack(); else if (modelData[0] === "right") root.goAhead(); else root.goUp(); }
+					}
+					Tip { visible: stepHit.containsMouse; text: modelData[1] }
+				}
+			}
+		}
 		FilesSearch {
 			id: search
 			app: root
@@ -552,8 +798,10 @@ AppWindow {
 			Flat { id: linkButton; text: root.many ? "Link together" : "Link"; icon: "link"; enabled: root.file !== null; onClicked: root.many ? linkMany.ask(linkButton) : root.page = "links" }
 			Flat { text: "Copy"; icon: "copy"; enabled: root.file !== null; onClicked: root.copyFiles(root.pathsOf(root.targets())) }
 			Flat { text: "Paste"; icon: "paste"; visible: root.folderHere !== ""; enabled: !root.pasting; onClicked: root.pasteInto(root.folderHere) }
+			Flat { text: "New folder"; icon: "plus"; visible: root.folderHere !== ""; onClicked: root.makeNew("folder") }
+			Flat { text: "Extract"; icon: "box"; visible: root.unpackable; onClicked: root.extract(root.pathsOf(root.targets()), "", "") }
 			Flat { text: root.many ? `Move ${root.chosenIds.length} to…` : "Move to…"; icon: "move"; enabled: root.file !== null; onClicked: root.moveTo(root.targets()) }
-			Flat { text: "Rename"; icon: "edit"; enabled: root.file !== null && !root.many; onClicked: details.rename() }
+			Flat { text: "Rename"; icon: "edit"; enabled: root.file !== null && !root.many; onClicked: root.renameFile() }
 			// in an open vault: take the chosen files back out instead
 			Flat {
 				id: lockButton
@@ -582,14 +830,14 @@ AppWindow {
 			spacing: 4
 			visible: root.page === "files"
 			Flat {
-				visible: root.view === "bin" && root.total > 0
+				visible: root.view === "bin" && (root.total > 0 || root.subfolders.length > 0)
 				text: "Recover all"
 				icon: "undo"
-				onClicked: { const all = []; for (let i = 0; i < rows.count; i++) all.push(rows.get(i).fid); root.recover(all); }
+				onClicked: if (!root.query && !root.filters.length) root.recover("all"); else { const all = []; for (let i = 0; i < rows.count; i++) all.push(rows.get(i).fid); root.recover(all); }
 			}
 			Flat {
 				id: sureAnchor
-				visible: root.view === "bin" && root.total > 0
+				visible: root.view === "bin" && (root.total > 0 || root.subfolders.length > 0)
 				text: "Empty the recycle bin"
 				icon: "trash"
 				tone: Theme.danger
@@ -694,7 +942,7 @@ AppWindow {
 		radius: 20
 		color: Theme.text
 		z: 40
-		Text { id: note; anchors.centerIn: parent; text: root.message || (root.slow ? "Pasting…" : ""); color: Theme.inverse; font { pixelSize: 13; weight: Font.DemiBold } }
+		Text { id: note; anchors.centerIn: parent; text: root.message || (root.slow ? root.job : ""); color: Theme.inverse; font { pixelSize: 13; weight: Font.DemiBold } }
 	}
 
 	FilesPopup {
@@ -719,45 +967,9 @@ AppWindow {
 			}
 		}
 	}
-	// A folder right-clicked (one inside the folder shown, or a part of where it is)
-	FilesPopup {
-		id: folderMenu
-		boxWidth: 220
-		property string folder: ""
-		Column {
-			x: 6
-			y: 6
-			width: 208
-			Repeater {
-				model: [["window", "Open in a new window"], ["copy", "Copy path"], ["folder", "Copy folder"], ["paste", "Paste into it"]]
-				Rectangle {
-					required property var modelData
-					width: 208
-					height: 36
-					radius: 9
-					color: Qt.alpha(Theme.text, act.containsMouse ? 0.1 : 0)
-					Icon { x: 11; anchors.verticalCenter: parent.verticalCenter; name: modelData[0]; size: 15 }
-					Text { x: 36; anchors.verticalCenter: parent.verticalCenter; text: modelData[1]; color: Theme.text; font.pixelSize: 13 }
-					MouseArea {
-						id: act
-						anchors.fill: parent
-						hoverEnabled: true
-						cursorShape: Qt.PointingHandCursor
-						onClicked: {
-							const f = folderMenu.folder, what = modelData[0];
-							folderMenu.hide();
-							if (what === "window") root.newWindow(f);
-							else if (what === "copy") root.copyPath(f);
-							else if (what === "folder") root.copyFiles([f]);
-							else root.pasteInto(f);
-						}
-					}
-				}
-			}
-		}
-		onClosed: root.forceActiveFocus()
-	}
-	function folderAsk(folder: string, from: Item): void { folderMenu.folder = folder; folderMenu.show(from); }
+	FilesMenu { id: menu; onClosed: root.forceActiveFocus() }
+	FilesNamer { id: namer; onClosed: root.forceActiveFocus() }
+	FilesAbout { id: about; app: root; onClosed: root.forceActiveFocus() }
 	// "Open with": the apps that open this kind of file, the usual one first
 	FilesPopup {
 		id: withMenu
@@ -939,11 +1151,11 @@ AppWindow {
 			Text {
 				width: parent.width
 				wrapMode: Text.Wrap
-				text: root.doomed === "all" ? `Delete all ${root.tagData.bin} files in the recycle bin forever?` : root.doomed.length === 1 ? "Delete this file forever?" : `Delete ${root.doomed.length} files forever?`
+				text: root.doomed === "all" ? "Delete everything in the recycle bin forever?" : root.doomed.binned ? `Delete the folder ${root.nameOf(root.doomed.origin)} forever?` : root.doomed.length === 1 ? "Delete this file forever?" : `Delete ${root.doomed.length} files forever?`
 				color: Theme.text
 				font { pixelSize: 14; weight: Font.DemiBold }
 			}
-			Text { width: parent.width; wrapMode: Text.Wrap; text: "They can't be recovered after this, and their tags and links go too."; color: Theme.textDim; font.pixelSize: 12 }
+			Text { width: parent.width; wrapMode: Text.Wrap; text: (root.doomed.binned ? "Everything in it goes too, and can't be recovered after this." : "They can't be recovered after this, and their tags and links go too."); color: Theme.textDim; font.pixelSize: 12 }
 			Row {
 				spacing: 8
 				PillButton {
@@ -952,8 +1164,8 @@ AppWindow {
 					strong: true
 					onClicked: {
 						const all = root.doomed === "all";
-						root.backend.ask("forget-for-good", all ? { all: true } : { files: root.doomed }, m => {
-							root.say(m.count === 1 ? "Deleted forever" : `${m.count} files deleted forever`);
+						root.backend.ask("forget-for-good", all ? { all: true } : root.doomed.binned ? { folder: root.doomed.binned } : { files: root.doomed }, m => {
+							root.say((m.count ?? 1) === 1 || all ? "Deleted forever" : `${m.count} files deleted forever`);
 							root.picked = -1; root.file = null; root.reload();
 						});
 						sure.hide();
@@ -977,6 +1189,7 @@ AppWindow {
 		// files-plus show FILE ("show in folder"), and a folder opened in Files Plus
 		function reveal(path: string): void { root.revealPath(path); }
 		function folder(path: string): void { root.show("folder:" + path); }
+		function menu(row: int): void { root.fileMenu(row < 0 || row >= rows.count ? -1 : rows.get(row).fid, root.width / 2 - 126, root.height / 3); }
 	}
 	readonly property alias popupLayer: layer
 	Item { id: layer; anchors.fill: parent; z: 60 } // where the other parts open their boxes

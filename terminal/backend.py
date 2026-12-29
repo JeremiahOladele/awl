@@ -119,9 +119,10 @@ class Terminal:
         self.suggest = Suggest()
         self.install = None  # an install being followed, for the panel beside the output (installs.py)
         self.first = os.environ.pop("AWL_RUN", "")  # command to start with
+        start = os.environ.pop("AWL_CWD", "")  # folder to start in
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            os.chdir("/")
+            os.chdir(start if os.path.isdir(start) else "/")
             # Whoever started us may have switched these off, which would break Ctrl+C.
             for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP, signal.SIGPIPE, signal.SIGHUP, signal.SIGTERM):
                 signal.signal(sig, signal.SIG_DFL)

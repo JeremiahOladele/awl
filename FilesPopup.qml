@@ -31,6 +31,7 @@ Item {
 		color: Theme.light ? "#ffffff" : "#221f2e"
 		border { width: 1; color: FilesLook.raised }
 		Keys.onEscapePressed: if (!root.sticky) root.hide()
+		Keys.onPressed: event => event.accepted = true // keys pressed in a box are never for what is behind it
 		onHeightChanged: if (root.above && root.visible) y = Math.max(8, y)
 	}
 }

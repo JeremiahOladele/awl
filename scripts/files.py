@@ -38,11 +38,13 @@ import zipfile
 
 HOME = os.path.expanduser("~")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import archive  # noqa: E402  unpacking archives and making zips
 import phrase  # noqa: E402  plain phrases in a search ("pdf from last week")
 SEE_LOCK = threading.Lock()  # migration mode reads several files at once; the picture model takes one at a time
 import see  # noqa: E402  what is in pictures (needs numpy, onnxruntime and its model; works without them, seeing nothing)
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share"), "awl")
 DB = os.path.join(DATA, "files.db")
+CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "awl", "files")
 THUMBS = os.path.join(CACHE, "thumbs")
 RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or CACHE
@@ -83,7 +85,7 @@ for _top, _color, _subs in DEFAULT_TAGS:
     for _sub, _exts in _subs:
         for _e in _exts.split():
             EXT_KIND.setdefault(_e, KIND_OF_TAG[_top])
-for _e in "zip tar gz xz 7z rar bz2".split():
+for _e in "zip tar gz xz 7z rar bz2 tgz txz tbz2 cab iso".split():
     EXT_KIND[_e] = "archive"
 TEXTY = {e for e, k in EXT_KIND.items() if k == "code"} | {"txt", "log", "text", "md", "markdown", "rst", "org", "adoc", "csv", "tsv"}
 OFFICE = {"docx", "odt", "xlsx", "ods", "pptx", "odp", "epub"}
@@ -524,7 +526,7 @@ def read_drive_tags(db, mount):
             made[name] = tag_named(db, name, color=colors.get(name) or None)
         return made[name]
 
-    db.execute("begin")
+    db.execute("begin immediate")
     try:
         for rel, e in kept["files"].items():
             if not isinstance(e, dict) or rel.startswith("/") or ".." in rel.split("/"):
@@ -603,6 +605,8 @@ def level_of(db, folder, dots=False):
 def connect():
     os.makedirs(DATA, exist_ok=True)
     db = sqlite3.connect(DB, timeout=10, isolation_level=None, check_same_thread=False)
+    # Changes made together start with "begin immediate", which waits for another window or the engine
+    # to finish. A plain "begin" that reads first and writes later fails at once ("database is locked").
     db.row_factory = sqlite3.Row
     db.create_function("present", 1, present, deterministic=False)
     db.create_function("word_start", 2, word_start, deterministic=True)
@@ -637,6 +641,7 @@ def connect():
         data text, state text default 'open', made real);
     create table if not exists settings(key text primary key, value text);
     create table if not exists looks(file integer primary key references files(id) on delete cascade, vec blob); -- what a picture shows, as numbers (see.py)
+    create table if not exists binned_folders(id integer primary key, origin text, path text, at real, files integer, emptied integer default 0); -- whole folders in the recycle bin
     create table if not exists seen_words(word text primary key); -- words read in pictures, for near matches
     create table if not exists expected(path text primary key, tags text, at real); -- tags for a file an app is about to save
     create table if not exists smart_names(file integer primary key references files(id) on delete cascade, at real); -- saved under a stand-in name: gets a real one once its picture is looked at
@@ -697,7 +702,7 @@ def add_downloads_tag(db):
     a top tag of that name made by hand is used as it is. The files there now get it straight away
     (inserted directly: apply_rules given only this rule would take every other rule's tags away)."""
     folder = os.path.abspath(xdg_dir("DOWNLOAD") or os.path.join(HOME, "Downloads")).rstrip("/")
-    db.execute("begin")
+    db.execute("begin immediate")
     try:
         if folder != HOME and not db.execute("select 1 from rules where folder=?", (folder,)).fetchone():
             row = db.execute("select id from tags where name='Downloads' and parent is null").fetchone()
@@ -729,7 +734,7 @@ def add_text_tag(db):
     top, color, subs = DEFAULT_TAGS[-1]
     exts = TEXT_EXTS
     now = time.time()
-    db.execute("begin")
+    db.execute("begin immediate")
     try:
         pos = db.execute("select coalesce(max(pos), 0) + 1 from tags where parent is null").fetchone()[0]
         tid = db.execute("insert into tags(name, color, exts, pos) values(?,?,?,?)", (top, color, "", pos)).lastrowid
@@ -853,7 +858,7 @@ def apply_rules(db, file_ids=None, rules=None):
         [r for i in file_ids for r in db.execute(query + " and id=?", (i,)).fetchall()]
     blocked = {(b[0], b[1]) for b in db.execute("select file, tag from blocked")}
     on_drives = [(m.rstrip("/") + "/", t) for m in sorted(PRESENT) if (t := drive_tag_for(db, m))]
-    db.execute("begin")
+    db.execute("begin immediate")
     try:
         for row in rows:
             for top, t in on_drives:
@@ -940,10 +945,18 @@ def spaced(name):
     return name + " " + re.sub(r"[-_.@()\[\]]+|(?<=[a-z])(?=[A-Z])", " ", name)
 
 
+def at_or_in(db, path, binned=False):
+    """The file at path, or every file in it when it's a folder. (A range on the path's index, not "like",
+    where the _ of "my_mods" also means any letter: "my-mods" isn't in it.)"""
+    inside = path.rstrip("/") + "/"
+    return db.execute(f"select id, path from files where binned is {'not ' if binned else ''}null and (path=? or path >= ? and path < ?)",
+                      (path, inside, inside[:-1] + "0")).fetchall()
+
+
 def forget(db, path):
     """A file or a whole folder went away. A tag the smart engine made that's left with no files
     goes too (with its rule): what it was about isn't here any more."""
-    rows = db.execute("select id from files where binned is null and (path=? or path like ?)", (path, path.rstrip("/") + "/%")).fetchall()
+    rows = at_or_in(db, path)
     had = set()
     for r in rows:
         had.update(t[0] for t in db.execute("select tag from file_tags where file=?", (r["id"],)))
@@ -966,7 +979,7 @@ def drop_thumb(fid):
 
 def move(db, old, new):
     """A file or folder was renamed or moved inside the watched folders: keeps its tags and links."""
-    rows = db.execute("select id, path from files where binned is null and (path=? or path like ?)", (old, old.rstrip("/") + "/%")).fetchall()
+    rows = at_or_in(db, old)
     for r in rows:
         path = new + r["path"][len(old):]
         name = os.path.basename(path)
@@ -1010,7 +1023,7 @@ def scan(db, roots, progress=None):
                and not (r["browsed"] and p not in on_disk and os.path.exists(p))}
     moved_from = {(r["name"], r["size"]): p for p, r in missing.items()}
     changed = []
-    db.execute("begin")
+    db.execute("begin immediate")
     try:
         for path, st in on_disk.items():
             if path in known:
@@ -1174,7 +1187,7 @@ class Engine:
                     seen = " · ".join(str(tags[k]) for k in ("title", "artist", "album") if tags.get(k))
         except Exception as e:
             meta["error"] = str(e)[:200]
-        self.db.execute("begin")
+        self.db.execute("begin immediate")
         try:
             self.db.execute("update files set state=1, seen=?, meta=?, thumb=? where id=?",
                             (seen, json.dumps(meta), thumb, row["id"]))
@@ -1205,13 +1218,14 @@ class Engine:
             os.rename(path, new)
         except OSError:
             return
-        self.db.execute("begin")
+        self.db.execute("begin immediate")
         try:
             move(self.db, path, new)
-            apply_rules(self.db, [fid])
             self.db.execute("commit")
         except Exception:
             self.db.execute("rollback")
+            return
+        apply_rules(self.db, [fid])
 
     def look(self, row, path, level):
         """What the picture shows: kept as numbers for search, and as a few words. Pictures with a tag
@@ -2109,8 +2123,11 @@ def tidy(db):
     fade(db)
     days = float(setting(db, "binDays") or 0)
     if days > 0:
-        for r in db.execute("select id from files where binned is not null and binned < ?", (time.time() - days * 86400,)).fetchall():
+        old = time.time() - days * 86400
+        for r in db.execute("select id from files where binned is not null and binned < ?", (old,)).fetchall():
             delete_for_good(db, r["id"])
+        for r in db.execute("select id from binned_folders where at < ?", (old,)).fetchall():
+            folder_for_good(db, r["id"])
 
 
 def delete_for_good(db, fid):
@@ -2128,6 +2145,220 @@ def delete_for_good(db, fid):
     db.execute("delete from words where rowid=?", (fid,))
     db.execute("delete from files where id=?", (fid,))
     drop_thumb(fid)
+
+
+# A whole folder goes to the recycle bin as it is, with what Files Plus doesn't list (dot files, .git,
+# empty folders). The files in it are in the bin like any others, and can be recovered one by one.
+
+def keep_folder(path):
+    """Why this folder can't be renamed, moved or deleted from Files Plus, or "" when it can."""
+    path = path.rstrip("/") or "/"
+    name = os.path.basename(path) or path
+
+    def holds(other):
+        return other == path or other.startswith(path.rstrip("/") + "/")
+    if holds(HOME):
+        return "That's your home folder." if path == HOME else "The computer needs that folder."
+    if holds(DATA) or holds(CONFIG) or holds(os.path.dirname(os.path.realpath(__file__))):
+        return f"{name} has the settings of your apps in it, so it stays."
+    if path == VAULTS or os.path.dirname(path) == VAULTS:
+        return "That's a vault. Look after it under Vaults."
+    try:
+        with open("/proc/self/mounts") as f:
+            mounts = [re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), line.split()[1]) for line in f]
+    except OSError:
+        mounts = []
+    if any(holds(m) for m in mounts):
+        return f"{name} is a drive, or has one open in it."
+    if not os.access(os.path.dirname(path), os.W_OK | os.X_OK):  # (or it would be copied first, to another drive)
+        return f"There's no permission to change {name}."
+    return ""
+
+
+def keep_watched(db, path):
+    """The same, and for the folders Files Plus reads ("Documents", "Downloads")."""
+    why = keep_folder(path)
+    if not why:
+        chosen = [f for f in setting(db, "folders") or [] if os.path.isdir(f)] or folders_chosen(db)
+        for f in chosen:
+            if f == path or f.startswith(path + "/"):
+                return f"{os.path.basename(f)} is one of the folders Files Plus keeps up with, so it stays."
+    return why
+
+
+def carry(old, new):
+    """A file or folder moved; to another drive, the old one goes only once all of it is there."""
+    try:
+        os.rename(old, new)
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        copy_one(old, new)
+        if os.path.isdir(old) and not os.path.islink(old):
+            shutil.rmtree(old)
+        else:
+            os.remove(old)
+
+
+def follow_folder(db, old, new):
+    """What is set for a folder goes along when it's moved: its rules, and being left alone in Free up space."""
+    for r in db.execute("select id, folder from rules where folder<>''").fetchall():
+        at = os.path.expanduser(r["folder"]).rstrip("/")
+        if at == old or at.startswith(old + "/"):
+            db.execute("update rules set folder=? where id=?", (new + at[len(old):], r["id"]))
+    skip = setting(db, "spaceSkip") or []
+    moved = [new + f[len(old):] if f == old or f.startswith(old + "/") else f for f in skip]
+    if moved != skip:
+        set_setting(db, "spaceSkip", moved)
+
+
+def folder_to_bin(db, path):
+    path = os.path.abspath(path)
+    if os.path.islink(path) or not os.path.isdir(path):
+        raise ValueError("That folder isn't there any more.")
+    why = keep_watched(db, path)
+    if in_vault(path):  # the recycle bin isn't locked
+        why = why or "It's in a vault, and the recycle bin isn't locked. Take it out of the vault first."
+    if why:
+        raise ValueError(why)
+    fid = db.execute("insert into binned_folders(origin, path, at) values(?,'',?)", (path, time.time())).lastrowid
+    place = os.path.join(BIN, f"folder-{fid}")
+    dest = os.path.join(place, os.path.basename(path))
+    rows = at_or_in(db, path)
+
+    def mark(on):
+        db.execute("begin immediate")
+        for r in rows:
+            if on:  # marked first, so the watcher sees them leave and doesn't forget them
+                db.execute("update files set binned=?, origin=?, path=? where id=?", (time.time(), r["path"], dest + r["path"][len(path):], r["id"]))
+            else:
+                db.execute("update files set binned=null, origin=null, path=? where id=?", (r["path"], r["id"]))
+        db.execute("commit")
+    os.makedirs(place, exist_ok=True)
+    mark(True)
+    try:
+        carry(path, dest)
+    except (OSError, shutil.Error):
+        if not os.path.isdir(dest):
+            mark(False)
+            os.rmdir(place)
+            db.execute("delete from binned_folders where id=?", (fid,))
+            raise
+        # all of it is in the bin; some of the old one couldn't be removed
+    db.execute("update binned_folders set path=?, files=? where id=?", (dest, len(rows), fid))
+    return fid
+
+
+def folder_from_bin(db, fid):
+    """Puts a whole folder back where it was. Where it is now, or None."""
+    r = db.execute("select * from binned_folders where id=?", (fid,)).fetchone()
+    if not r or not os.path.isdir(r["path"]):
+        return None
+    up = os.path.dirname(r["origin"])
+    os.makedirs(up, exist_ok=True)
+    dest = free_name(up, os.path.basename(r["origin"]), True)
+    rows = at_or_in(db, r["path"], binned=True)
+    carry(r["path"], dest)
+    db.execute("begin immediate")
+    for f in rows:
+        new = dest + f["path"][len(r["path"]):]
+        db.execute("delete from files where path=? and id<>?", (new, f["id"]))  # the watcher may have been quicker
+        db.execute("update files set binned=null, origin=null, path=? where id=?", (new, f["id"]))
+    db.execute("delete from binned_folders where id=?", (fid,))
+    db.execute("commit")
+    try:
+        os.rmdir(os.path.dirname(r["path"]))
+    except OSError:
+        pass
+    return dest
+
+
+def folder_for_good(db, fid):
+    r = db.execute("select * from binned_folders where id=?", (fid,)).fetchone()
+    if not r:
+        return
+    place = os.path.dirname(r["path"])
+    for f in at_or_in(db, r["path"], binned=True):
+        delete_for_good(db, f["id"])
+    if place == os.path.join(BIN, f"folder-{fid}") and os.path.isdir(place):
+        archive.wipe(place)
+    db.execute("delete from binned_folders where id=?", (fid,))
+
+
+def folders_emptied(db):
+    """After files were taken out of the bin one by one: folders with nothing left in them are done with."""
+    db.execute("update binned_folders set emptied=1 where files > 0 and not exists(select 1 from files where binned is not null and "
+               "substr(files.path, 1, length(binned_folders.path) + 1) = binned_folders.path || '/')")
+
+
+def binned_folders(db):
+    """The folders in the recycle bin. One whose files were all taken out or deleted one by one is tidied away."""
+    out = []
+    for r in db.execute("select * from binned_folders where path<>'' order by at desc").fetchall():
+        if not any(names for _, _, names in os.walk(r["path"])) and r["emptied"]:
+            folder_for_good(db, r["id"])
+            continue
+        out.append({"name": os.path.basename(r["origin"]), "path": r["path"], "origin": r["origin"], "binned": r["id"],
+                    "count": len(at_or_in(db, r["path"], binned=True)), "dot": False})
+    return out
+
+
+# ------------------------------------------------------------------------------------------- undo
+
+UNDO = []  # what Ctrl+Z takes back, the last done last: (what it was, how to take it back). Kept while the window is open.
+
+
+def undoable(what, back):
+    UNDO.append((what, back))
+    del UNDO[:-50]
+
+
+def put_back(pairs):
+    """Takes back moving or renaming: (old, new) each."""
+    def back(db):
+        moved = []
+        for old, new in reversed(pairs):
+            if not os.path.lexists(new):
+                raise ValueError(f"{os.path.basename(new)} isn't there any more.")
+            if os.path.lexists(old):
+                raise ValueError(f"There's another {os.path.basename(old)} where it was.")
+            if not os.path.isdir(os.path.dirname(old)):
+                raise ValueError(f"The folder {os.path.basename(old)} was in isn't there any more.")
+            whole = os.path.isdir(new) and not os.path.islink(new)
+            carry(new, old)
+            moved += move(db, new, old)
+            if whole:
+                follow_folder(db, new, old)
+        if moved:
+            apply_rules(db, moved)
+    return back
+
+
+def bin_again(paths):
+    """Takes back making files (a paste, a zip, what came out of one): they go to the recycle bin."""
+    def back(db):
+        for path in paths:
+            if os.path.isdir(path) and not os.path.islink(path):
+                folder_to_bin(db, path)
+            elif os.path.isfile(path):
+                fid, _ = upsert(db, path)
+                to_bin(db, fid)
+    return back
+
+
+def undo(db):
+    if not UNDO:
+        return {"error": "There's nothing to undo."}
+    what, back = UNDO.pop()
+    try:
+        back(db)
+    except (OSError, ValueError, shutil.Error) as e:
+        return {"error": f"Couldn't undo {what}: {why_not(e)}"}
+    return {"ok": True, "what": what}
+
+
+def count_of(n, one):
+    return f"{n} {one}s" if n != 1 else f"a {one}"
 
 
 def desktop_entry(path):
@@ -2496,6 +2727,8 @@ def list_files(db, req):
                 "Looks the same" if a >= 0.96 else "Very alike" if a >= 0.88 else "Alike" if a >= 0.82 else "A bit alike"
     max_score = db.execute("select max(score) from files").fetchone()[0] or 1
     out = {"files": files, "total": total, "most": max_score, "sorted": how or "prominence", "dots": dots}
+    if view == "bin" and not (req.get("query") or "").strip() and not req.get("tags"):
+        out["subfolders"] = binned_folders(db)
     if subfolders is not None:
         out["subfolders"] = subfolders
         d = drive_of(view0[7:])
@@ -2784,7 +3017,7 @@ def paste(db, folder):
     paths, cut = clip_get()
     if not paths:
         return {"error": "No files on the clipboard: copy some first."}
-    done, moved, skipped, problems = [], [], 0, []
+    done, moved, skipped, problems, pairs = [], [], 0, [], []
     for old in paths:
         name = os.path.basename(old)
         if not name or not os.path.lexists(old):
@@ -2796,28 +3029,30 @@ def paste(db, folder):
         if cut and os.path.dirname(old) == folder:
             skipped += 1
             continue
-        new = free_name(folder, name, os.path.isdir(old))
+        whole = os.path.isdir(old) and not os.path.islink(old)
+        if cut and whole and (why := keep_watched(db, old)):
+            problems.append(why)
+            continue
+        new = free_name(folder, name, whole)
         try:
             if not cut:
                 copy_one(old, new)
             else:
-                try:
-                    os.rename(old, new)
-                except OSError as e:
-                    if e.errno != errno.EXDEV:
-                        raise
-                    copy_one(old, new)  # another drive: the old one goes only once all of it is there
-                    if os.path.isdir(old) and not os.path.islink(old):
-                        shutil.rmtree(old)
-                    else:
-                        os.remove(old)
+                carry(old, new)
                 moved += move(db, old, new)  # keeps tags, links and prominence
+                if whole:
+                    follow_folder(db, old, new)
+                pairs.append((old, new))
         except (OSError, shutil.Error) as e:
             problems.append(f"{name}: {why_not(e)}")
             continue
         done.append(new)
     if moved:
         apply_rules(db, moved)
+    if pairs:
+        undoable("moving " + count_of(len(pairs), "file"), put_back(pairs))
+    elif done:
+        undoable("pasting " + count_of(len(done), "file"), bin_again(done))
     if cut and done and not problems:  # moved: pasting again would find nothing
         subprocess.run(["wl-copy", "--clear"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
         if os.path.exists(CUT):
@@ -2826,8 +3061,153 @@ def paste(db, folder):
             "error": "Couldn't paste " + ", ".join(problems) if problems else ""}
 
 
+# ------------------------------------------------------------------- archives, new files and folders
+
+def seen_now(db, paths):
+    """Files just made, in the list at once with their tags (the watcher would find them a moment later)."""
+    ids, read = [], [f.rstrip("/") + "/" for f in folders(db)]
+    for path in paths:
+        if not any(path.startswith(f) for f in read):
+            continue  # a folder that isn't read: its files are added when it's looked at
+        found = walk([path]) if os.path.isdir(path) else [(path, None)] if wanted(os.path.basename(path)) else []
+        for p, st in found:
+            try:
+                ids.append(upsert(db, p, st)[0])
+            except sqlite3.IntegrityError:
+                pass  # the watcher added it at the same moment
+    ids = [i for i in ids if i]
+    if ids:
+        apply_rules(db, ids)
+
+
+def extract(db, req):
+    """Unpacks archives, each beside itself or all into one folder."""
+    out, locked, problems, left_out = [], [], [], 0
+    folder = os.path.abspath(os.path.expanduser(req["folder"])) if req.get("folder") else ""
+    if folder and not os.path.isdir(folder):
+        return {"error": "That folder isn't there."}
+    for path in req.get("paths") or []:
+        try:
+            new, n = archive.unpack(path, folder or os.path.dirname(path), free_name, req.get("password") or "")
+        except archive.Problem as e:
+            if e.locked:
+                locked.append(path)
+            problems.append((path, str(e)))
+            continue
+        except OSError as e:
+            problems.append((path, why_not(e) + "."))
+            continue
+        out.append(new)
+        left_out += n
+    if out:
+        seen_now(db, out)
+        undoable("extracting " + count_of(len(out), "archive"), bin_again(out))
+    return {"ok": not problems, "count": len(out), "paths": out, "folder": os.path.dirname(out[0]) if out else "",
+            "isFolder": len(out) == 1 and os.path.isdir(out[0]), "locked": locked, "leftOut": left_out,
+            "error": " ".join(f"{os.path.basename(p)}: {e}" for p, e in problems)}
+
+
+def compress(db, req):
+    """A zip of files and folders, beside them. Several: named after the folder they're in."""
+    paths = [os.path.abspath(p) for p in req.get("paths") or []]
+    if not paths:
+        return {"error": "Choose something to zip first."}
+    folder = os.path.dirname(paths[0])
+    if len(paths) > 1:
+        name = os.path.basename(folder) or "Files"
+    else:
+        name = os.path.basename(paths[0]) if os.path.isdir(paths[0]) else os.path.splitext(os.path.basename(paths[0]))[0]
+    try:
+        new, left_out = archive.pack(paths, folder, name.lstrip(".") or "Files", free_name)
+    except archive.Problem as e:
+        return {"error": str(e)}
+    seen_now(db, [new])
+    undoable("making a zip", bin_again([new]))
+    return {"ok": True, "path": new, "folder": folder, "leftOut": left_out}
+
+
+def good_name(name):
+    name = (name or "").strip().replace("/", "-")
+    if name in ("", ".", ".."):
+        raise ValueError("It needs a name.")
+    if len(os.fsencode(name)) > 255:
+        raise ValueError("That name is too long.")
+    return name
+
+
+def new_item(db, req):
+    """A new folder or an empty text file."""
+    folder = os.path.abspath(os.path.expanduser(req.get("folder") or ""))
+    if not os.path.isdir(folder):
+        return {"error": "That folder isn't there."}
+    try:
+        name = good_name(req.get("name"))
+        text = req.get("kind") == "text"
+        if text and "." not in name.strip("."):
+            name += ".txt"
+        path = os.path.join(folder, name)
+        if os.path.lexists(path):
+            return {"error": f"There's already something called {name} here."}
+        if text:
+            with open(path, "x"):
+                pass
+            seen_now(db, [path])
+        else:
+            os.mkdir(path)
+    except (OSError, ValueError) as e:
+        return {"error": f"Couldn't make it: {why_not(e)}"}
+    undoable("making " + name, bin_again([path]))
+    return {"ok": True, "path": path}
+
+
+def rename_folder(db, req):
+    old = os.path.abspath(req.get("folder") or "")
+    if not os.path.isdir(old):
+        return {"error": "That folder isn't there any more."}
+    why = keep_watched(db, old)
+    if why:
+        return {"error": why}
+    try:
+        new = os.path.join(os.path.dirname(old), good_name(req.get("name")))
+        if new == old:
+            return {"ok": True, "path": new}
+        if os.path.lexists(new):
+            return {"error": "Something there already has that name."}
+        os.rename(old, new)
+    except (OSError, ValueError) as e:
+        return {"error": f"Couldn't rename it: {why_not(e)}"}
+    ids = move(db, old, new)
+    follow_folder(db, old, new)
+    if ids:
+        apply_rules(db, ids)
+    undoable("renaming " + os.path.basename(old), put_back([(old, new)]))
+    return {"ok": True, "path": new}
+
+
+def about_folder(path):
+    """How much is in a folder, everything counted. A huge one: what could be counted in 6 seconds."""
+    path = os.path.abspath(path)
+    size, files, subs, more, start = 0, 0, 0, False, time.monotonic()
+    for top, dirs, names in os.walk(path):
+        subs += len(dirs)
+        for name in names:
+            try:
+                size += os.lstat(os.path.join(top, name)).st_size
+                files += 1
+            except OSError:
+                pass
+        if time.monotonic() - start > 6:
+            more = True
+            break
+    try:
+        changed = os.stat(path).st_mtime
+    except OSError:
+        return {"error": "That folder isn't there any more."}
+    return {"path": path, "size": size, "files": files, "folders": subs, "more": more, "changed": changed}
+
+
 # What changes the tags of files: after these, the tags kept on drives are written again
-TAG_CHANGES = {"tag-save", "tag-delete", "tag-file", "suggestion", "rename", "move", "paste", "bin", "recover", "forget-for-good"}
+TAG_CHANGES = {"extract", "zip", "new", "folder-rename", "folder-bin", "undo", "tag-save", "tag-delete", "tag-file", "suggestion", "rename", "move", "paste", "bin", "recover", "forget-for-good"}
 
 
 ENGINE_COUNTS = None  # (when, counts) for the engine page (answer_one, "engine")
@@ -2982,7 +3362,7 @@ def answer_one(db, req):
         if not path:
             return {"ok": True}
         note_use(db, path[0], "here")
-        if req.get("here") or view_of(path["path"], path["ext"], path["kind"], path["size"], json.loads(path["meta"] or "{}")) or path["ext"] in RUNS:
+        if req.get("here") or view_of(path["path"], path["ext"], path["kind"], path["size"], json.loads(path["meta"] or "{}")) or path["ext"] in RUNS or archive.end_of(path["path"]):
             return {"ok": True}
         apps, _ = apps_for(path["path"])
         if not apps:
@@ -3044,17 +3424,48 @@ def answer_one(db, req):
         db.executemany("update files set hidden=? where id=?", [(1 if req.get("on", True) else 0, f) for f in ids])
         return {"ok": True, "count": len(ids)}
     if cmd == "bin":
-        done = [f for f in req.get("files") or [] if to_bin(db, int(f))]
+        done = [int(f) for f in req.get("files") or [] if to_bin(db, int(f))]
+        if done:
+            undoable("deleting " + count_of(len(done), "file"), lambda db: [from_bin(db, f) for f in done])
         return {"ok": True, "count": len(done)}
+    if cmd == "folder-bin":
+        try:
+            fid = folder_to_bin(db, req.get("folder") or "")
+        except (OSError, ValueError, shutil.Error) as e:
+            return {"error": why_not(e)}
+        undoable("deleting " + os.path.basename(req["folder"].rstrip("/")), lambda db: folder_from_bin(db, fid))
+        return {"ok": True}
     if cmd == "recover":
-        done = [from_bin(db, int(f)) for f in req.get("files") or []]
-        return {"ok": True, "count": len([d for d in done if d])}
+        if req.get("folder"):
+            back = folder_from_bin(db, int(req["folder"]))
+            return {"ok": True, "path": back} if back else {"error": "It isn't in the recycle bin any more."}
+        ids = {int(f) for f in req.get("files") or []}
+        if req.get("all"):
+            ids = {r[0] for r in db.execute("select id from files where binned is not null")}
+        n = 0
+        # All the files of a folder: the folder goes back whole, with what isn't listed in it
+        for r in db.execute("select id, path from binned_folders where path<>''").fetchall():
+            inside = {f["id"] for f in at_or_in(db, r["path"], binned=True)}
+            if (inside and inside <= ids or not inside and req.get("all")) and folder_from_bin(db, r["id"]):
+                n += len(inside)
+                ids -= inside
+        n += len([d for d in [from_bin(db, f) for f in ids] if d])
+        folders_emptied(db)
+        return {"ok": True, "count": n}
     if cmd == "forget-for-good":
+        if req.get("folder"):
+            folder_for_good(db, int(req["folder"]))
+            return {"ok": True}
         ids = req.get("files")
         if req.get("all"):
             ids = [r[0] for r in db.execute("select id from files where binned is not null")]
         for f in ids or []:
             delete_for_good(db, int(f))
+        if req.get("all"):
+            for r in db.execute("select id from binned_folders").fetchall():
+                folder_for_good(db, r["id"])
+        else:
+            folders_emptied(db)
         return {"ok": True, "count": len(ids or [])}
     if cmd == "text":
         r = db.execute("select path, ext, binned from files where id=?", (req["file"],)).fetchone()
@@ -3067,10 +3478,16 @@ def answer_one(db, req):
         return {"text": text[:400_000]}
     if cmd == "rename":
         r = db.execute("select path from files where id=?", (req["file"],)).fetchone()
-        new = os.path.join(os.path.dirname(r["path"]), req["name"].strip().replace("/", "-"))
-        if os.path.exists(new):
-            return {"error": "Another file there already has that name."}
-        os.rename(r["path"], new)
+        try:
+            new = os.path.join(os.path.dirname(r["path"]), good_name(req["name"]))
+            if new == r["path"]:
+                return {"ok": True, "path": new}
+            if os.path.lexists(new):
+                return {"error": "Another file there already has that name."}
+            os.rename(r["path"], new)
+        except (OSError, ValueError) as e:
+            return {"error": f"Couldn't rename it: {why_not(e)}"}
+        undoable("renaming " + os.path.basename(r["path"]), put_back([(r["path"], new)]))
         move(db, r["path"], new)
         apply_rules(db, [req["file"]])
         return {"ok": True, "path": new}
@@ -3078,12 +3495,29 @@ def answer_one(db, req):
         return clip_set(req.get("paths") or [], bool(req.get("cut")))
     if cmd == "paste":
         return paste(db, req.get("folder"))
+    if cmd == "extract":
+        return extract(db, req)
+    if cmd == "zip":
+        return compress(db, req)
+    if cmd == "new":
+        return new_item(db, req)
+    if cmd == "folder-rename":
+        return rename_folder(db, req)
+    if cmd == "folder-about":
+        return about_folder(req.get("folder") or "")
+    if cmd == "undo":
+        return undo(db)
+    if cmd == "archive":  # what is in one
+        try:
+            return archive.listing(req["path"])
+        except (archive.Problem, OSError) as e:
+            return {"error": why_not(e)}
     if cmd == "move":
         # into another folder, keeping tags, links and prominence; a name already there gets " (2)"
         folder = os.path.abspath(os.path.expanduser(req.get("folder") or ""))
         if not os.path.isdir(folder):
             return {"error": "That folder isn't there."}
-        moved, skipped, problems = [], 0, []
+        moved, skipped, problems, pairs = [], 0, [], []
         for f in req.get("files") or []:
             r = db.execute("select path from files where id=? and binned is null", (int(f),)).fetchone()
             if not r or not os.path.exists(r["path"]):
@@ -3102,7 +3536,9 @@ def answer_one(db, req):
                 continue
             move(db, old, new)
             moved.append(int(f))
+            pairs.append((old, new))
         if moved:
+            undoable("moving " + count_of(len(moved), "file"), put_back(pairs))
             apply_rules(db, moved)  # a folder's automatic tags (Documents, Downloads…) follow the file
         return {"ok": not problems, "count": len(moved), "skipped": skipped, "folder": tilde(folder),
                 "error": "Couldn't move " + ", ".join(problems) if problems else ""}
@@ -3350,9 +3786,10 @@ def app():
     # all of them. Everything else goes one at a time, in the order asked, on the main lane.
     # The tag list is also kept for up to 10 s, unless a tag was changed here since (tags_made).
     # "Free up space" compares files and pictures, which can take a while: a lane of its own.
-    # Pasting can copy big files, and each one asked for is done.
-    OWN_LANE = ("tags", "engine", "space", "paste")
-    JUST_READS = {"list", "file", "links", "link-state", "space", "apps", "rule-preview", "rules", "at", "open", "open-with", "open-app"}
+    # What can take long with big files goes on the lane of "paste", where each one asked for is done.
+    OWN_LANE = ("tags", "engine", "space", "paste", "archive")
+    LIKE_PASTE = {"extract", "zip", "folder-bin", "undo", "folder-about"}
+    JUST_READS = {"list", "file", "links", "link-state", "space", "apps", "rule-preview", "rules", "at", "open", "open-with", "open-app", "archive", "folder-about"}
     # On the main lane, the same one of these asked again before the first was answered (the window
     # asks for its list and the picked file again on every change in the background, every 2 s while
     # the engine works) is worked out once and answered to all, so they can't pile up behind each other
@@ -3445,7 +3882,8 @@ def app():
             req = json.loads(line)
         except ValueError:
             continue
-        lanes[req.get("cmd") if req.get("cmd") in OWN_LANE else "main"].put(req)
+        cmd = req.get("cmd")
+        lanes["paste" if cmd in LIKE_PASTE else cmd if cmd in OWN_LANE else "main"].put(req)
 
 
 CLI_HELP = """files-plus: lets any app use the tags, links and recycle bin of Files Plus.

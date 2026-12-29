@@ -384,7 +384,9 @@ Item {
 	Component {
 		id: nothing
 		Item {
+			FilesArchive { anchors.fill: parent; app: root.app; file: root.file; visible: root.app.isArchive(root.file?.path ?? "") }
 			Column {
+				visible: !root.app.isArchive(root.file?.path ?? "")
 				anchors.centerIn: parent
 				spacing: 16
 				FileThumb { anchors.horizontalCenter: parent.horizontalCenter; width: 160; height: 160; thumb: root.file?.thumb ?? ""; kind: root.file?.kind ?? "other"; ext: root.file?.ext ?? ""; fit: true }

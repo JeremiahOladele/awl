@@ -33,6 +33,12 @@ Item {
 		pressAt = item.mapToItem(root, mouse.x, mouse.y);
 		moved = false;
 	}
+	// The right button: a menu for the files (fid -1: for the folder shown)
+	function menu(fid: int, item: Item, mouse: var): void {
+		if (!full) return;
+		const at = item.mapToItem(app, mouse.x, mouse.y);
+		app.fileMenu(fid, at.x, at.y);
+	}
 	readonly property bool full: app.chips !== undefined // Files Plus itself (not the file picker)
 	function drag(item: Item, mouse: var): void {
 		if (!full) return;
@@ -312,6 +318,7 @@ Item {
 	// In a folder: where it is (each part goes back up to it), and the folders inside to go into
 	readonly property string here: inFolder ? app.view.slice(7).replace(/\/$/, "") : ""
 	readonly property string home: Quickshell.env("HOME")
+	readonly property var binFolders: app.view === "bin" ? app.subfolders ?? [] : [] // whole folders in the recycle bin
 	readonly property var crumbs: { // [{ name, path }], from the drive or the home folder down
 		if (!here) return [];
 		const d = app.drive?.mount ?? "";
@@ -325,7 +332,11 @@ Item {
 	// A click goes into a folder; with Ctrl or the middle button in a new window; the right button asks
 	function folderClick(path: string, from: Item, mouse: var): void {
 		if (!full) { if (mouse.button === Qt.LeftButton) app.show("folder:" + path); return; } // the file picker
-		if (mouse.button === Qt.RightButton) app.folderAsk(path, from);
+		const bin = binFolders.find(f => f.path === path);
+		if (mouse.button === Qt.RightButton || bin) {
+			const at = from.mapToItem(app, mouse.x, mouse.y);
+			if (bin) app.binnedFolderMenu(bin, at.x, at.y); else app.folderMenu(path, at.x, at.y);
+		}
 		else if (mouse.button === Qt.MiddleButton || mouse.modifiers & Qt.ControlModifier) app.newWindow(path);
 		else app.show("folder:" + path);
 	}
@@ -333,13 +344,13 @@ Item {
 		id: strip
 		anchors.top: heading.bottom
 		width: parent.width
-		height: visible ? (root.app.subfolders?.length ? 82 : 40) : 0
-		visible: root.inFolder && root.crumbs.length > 0 && !root.searching
+		height: visible ? (root.binFolders.length ? 46 : root.app.subfolders?.length ? 82 : 40) : 0
+		visible: (root.inFolder && root.crumbs.length > 0 || root.binFolders.length > 0) && !root.searching
 		Item { // too long for the window: its end shows, where the folder itself is
 			id: crumbBox
 			x: 20
 			width: (pathButton.visible ? pathButton.x : dotsButton.x) - x - 8
-			height: 30
+			height: root.binFolders.length ? 0 : 30
 			clip: true
 			Row {
 				id: crumbRow
@@ -383,7 +394,7 @@ Item {
 		// The path of the folder shown, to paste anywhere (Ctrl+Shift+C copies the paths of the files chosen)
 		Rectangle {
 			id: pathButton
-			visible: root.full
+			visible: root.full && root.inFolder
 			anchors { right: dotsButton.left; rightMargin: 6; verticalCenter: crumbBox.verticalCenter }
 			width: pathRow.width + 20
 			height: 28
@@ -402,6 +413,7 @@ Item {
 		// dot files and folders (.minecraft, .config, .bashrc): shown here only when this is on
 		Rectangle {
 			id: dotsButton
+			visible: root.inFolder
 			anchors { right: parent.right; rightMargin: 16; verticalCenter: crumbBox.verticalCenter }
 			width: dotsRow.width + 20
 			height: 28
@@ -497,7 +509,7 @@ Item {
 		text: root.searching || root.app.filters.length ? "Nothing found.\nThe smart engine may still be reading some files." :
 			root.awayTag ? (root.awayTag.away === 1 ? "Its file is on " : "Its " + root.awayTag.away + " files are on ")
 				+ (root.awayTag.awayOn.length ? root.awayTag.awayOn.join(" and ") : "a drive") + ", which isn't plugged in.\nPlug it in to see them." :
-			root.app.view === "bin" ? "The recycle bin is empty." : root.app.view === "untagged" ? "Every file has a tag." : root.app.view === "recent" ? "No file has been opened yet." : "No files here yet."
+			root.app.view === "bin" ? (root.binFolders.length ? "Only folders in the recycle bin." : "The recycle bin is empty.") : root.app.view === "untagged" ? "Every file has a tag." : root.app.view === "recent" ? "No file has been opened yet." : "No files here yet."
 		color: Theme.textDim
 		font.pixelSize: 14
 		lineHeight: 1.3
@@ -574,10 +586,11 @@ Item {
 			id: hit
 			anchors.fill: parent
 			hoverEnabled: true
-			onPressed: mouse => root.press(line.model.fid, hit, mouse)
-			onPositionChanged: mouse => { if (pressed) root.drag(hit, mouse); }
-			onReleased: mouse => root.release(line.model.fid, mouse.modifiers)
-			onDoubleClicked: root.app.open(line.model.fid)
+			acceptedButtons: Qt.LeftButton | Qt.RightButton
+			onPressed: mouse => { if (mouse.button === Qt.RightButton) root.menu(line.model.fid, hit, mouse); else root.press(line.model.fid, hit, mouse); }
+			onPositionChanged: mouse => { if (pressedButtons & Qt.LeftButton) root.drag(hit, mouse); }
+			onReleased: mouse => { if (mouse.button === Qt.LeftButton) root.release(line.model.fid, mouse.modifiers); }
+			onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) root.app.open(line.model.fid, false); }
 		}
 	}
 
@@ -604,9 +617,10 @@ Item {
 			parent: list.contentItem
 			width: list.width
 			height: Math.max(list.contentHeight, list.height)
-			onPressed: mouse => root.press(-1, this, mouse)
-			onPositionChanged: mouse => { if (pressed) root.drag(this, mouse); }
-			onReleased: mouse => root.release(-1, mouse.modifiers)
+			acceptedButtons: Qt.LeftButton | Qt.RightButton
+			onPressed: mouse => { if (mouse.button === Qt.RightButton) root.menu(-1, this, mouse); else root.press(-1, this, mouse); }
+			onPositionChanged: mouse => { if (pressedButtons & Qt.LeftButton) root.drag(this, mouse); }
+			onReleased: mouse => { if (mouse.button === Qt.LeftButton) root.release(-1, mouse.modifiers); }
 		}
 	}
 
@@ -626,9 +640,10 @@ Item {
 			parent: wall.contentItem
 			width: wall.width
 			height: Math.max(wall.contentHeight, wall.height)
-			onPressed: mouse => root.press(-1, this, mouse)
-			onPositionChanged: mouse => { if (pressed) root.drag(this, mouse); }
-			onReleased: mouse => root.release(-1, mouse.modifiers)
+			acceptedButtons: Qt.LeftButton | Qt.RightButton
+			onPressed: mouse => { if (mouse.button === Qt.RightButton) root.menu(-1, this, mouse); else root.press(-1, this, mouse); }
+			onPositionChanged: mouse => { if (pressedButtons & Qt.LeftButton) root.drag(this, mouse); }
+			onReleased: mouse => { if (mouse.button === Qt.LeftButton) root.release(-1, mouse.modifiers); }
 		}
 		delegate: Item {
 			id: cell
@@ -662,10 +677,11 @@ Item {
 					id: pick
 					anchors.fill: parent
 					hoverEnabled: true
-					onPressed: mouse => root.press(cell.model.fid, pick, mouse)
-					onPositionChanged: mouse => { if (pressed) root.drag(pick, mouse); }
-					onReleased: mouse => root.release(cell.model.fid, mouse.modifiers)
-					onDoubleClicked: root.app.open(cell.model.fid)
+					acceptedButtons: Qt.LeftButton | Qt.RightButton
+					onPressed: mouse => { if (mouse.button === Qt.RightButton) root.menu(cell.model.fid, pick, mouse); else root.press(cell.model.fid, pick, mouse); }
+					onPositionChanged: mouse => { if (pressedButtons & Qt.LeftButton) root.drag(pick, mouse); }
+					onReleased: mouse => { if (mouse.button === Qt.LeftButton) root.release(cell.model.fid, mouse.modifiers); }
+					onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) root.app.open(cell.model.fid, false); }
 				}
 			}
 		}
