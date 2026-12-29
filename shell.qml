@@ -107,6 +107,8 @@ ShellRoot {
 	IpcHandler {
 		target: "mixer"
 		function duck(pid: int, on: bool): void { Duck.duck(pid, on); }
+		// the switch in the bar: leaves the other sounds alone for as long as this call or game lasts
+		function leave(): string { Duck.toggleLetBe(); return Duck.leaving ? "left alone" : "lowered as usual"; }
 	}
 	IpcHandler {
 		target: "accounts"

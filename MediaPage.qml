@@ -67,7 +67,7 @@ Item {
 	property real before: 0.6 // the volume to go back to after muting the player's own
 	function setVolume(v: real): void {
 		if (ownVolume) root.p.volume = v;
-		else for (const n of streams) if (n.audio) { n.audio.volume = v; if (v > 0) n.audio.muted = false; }
+		else for (const n of streams) if (n.audio) { n.audio.volume = v; Duck.byHand(n, v); if (v > 0) n.audio.muted = false; }
 	}
 	function toggleMute(): void {
 		if (ownVolume) {

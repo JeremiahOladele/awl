@@ -119,7 +119,7 @@ SettingsPage {
 		lit: page.flash === title
 		about: !Settings.duckAuto ? "Every app plays at its own volume, whatever else plays."
 			: "When two apps play at once, one stays as it is and the others go quieter until it stops."
-		help: "The app you're using wins while it plays, except against the first group in the list: that one stays as it is whatever you're using. Otherwise the group higher in the list wins: a call lowers music and videos, a video lowers music. Apps in the same group leave each other alone. Flare also lowers its own music while one of its tabs plays a video."
+		help: "The app you're using wins while it plays, except against the first group in the list: that one stays as it is whatever you're using. Otherwise the group higher in the list wins: a call lowers music and videos, a video lowers music. Apps in the same group leave each other alone. Change a lowered app's volume yourself and it stays where you put it for as long as that call or game lasts. The speaker that shows up above the clock leaves everything alone for as long. Flare also lowers its own music while one of its tabs plays a video."
 		side: Toggle { on: Settings.duckAuto; onToggled: on => Settings.set("duckAuto", on) }
 		Column {
 			visible: Settings.duckAuto

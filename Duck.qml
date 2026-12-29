@@ -17,9 +17,11 @@ import QtQuick
 //     `qs -p ~/.config/quickshell/awl ipc call mixer duck PID true` (false when it stops); if it
 //     closes without saying, the volumes come back anyway.
 // scripts/audiowatch.py says which apps are playing. Each lowered stream's own volume is kept (also in
-// a file, so a restart of the shell puts them back). A lowered sound whose volume you change yourself is
-// left at that volume: not lowered again, and not brought back up after, until what's going on changes
-// (another app takes over, or the lowering ends and starts again: see handsOff).
+// a file, so a restart of the shell puts them back).
+//   - A lowered app whose volume you change yourself stays at that volume, and nothing playing then lowers
+//     it again until it's really over (the call hung up, the game closed: see mine). Something new that
+//     starts to play may.
+//   - The switch in the bar (DuckPill.qml) leaves everything alone for as long: see letBe.
 Singleton {
 	id: root
 
@@ -105,8 +107,15 @@ Singleton {
 		return s.node === "linux-wallpaperengine" || ["quickshell", "qs", "linux-wallpaperengine"].includes(k);
 	}
 
+	// What to call an app: a call's sound is "WEBRTC VoiceEngine", Minecraft's "PipeWire ALSA [java]"
+	function nameOf(s: var): string {
+		const window = Hyprland.toplevels.values.find(t => s?.chain?.includes(t.lastIpcObject?.pid))?.lastIpcObject?.class ?? "";
+		return window ? Apps.find(window)?.name || Apps.nameOf(window) : /webrtc|\[|^java$/i.test(s?.app ?? "") ? "this" : s?.app || "this";
+	}
+
 	// The streams that stay as they are (by node id); none: nothing is lowered
 	property var loud: []
+	property var loudApps: [] // and the apps they're of: another stream of one of them isn't lowered either
 	property string why: "" // "focus", "priority" or "" (for Settings)
 	function decide(): void {
 		const now = Date.now() / 1000;
@@ -130,14 +139,19 @@ Singleton {
 		const ids = keep.map(s => s.id);
 		if (!ids.length && loud.length) { if (!letGo.running) letGo.restart(); return; } // a moment's gap (between songs) keeps it
 		letGo.stop();
-		if (JSON.stringify(ids) !== JSON.stringify(loud)) { loud = ids; why = reason; }
+		if (JSON.stringify(ids) !== JSON.stringify(loud)) { 
+			loudApps = [...new Set(keep.map(s => key(s)))];
+			loudName = nameOf(keep.find(s => rank(s) === Math.min(...keep.map(k => rank(k)))));
+			why = reason;
+			loud = ids;
+		}
 	}
 	Timer { id: settle; interval: 650; onTriggered: root.decide() }
-	Timer { id: letGo; interval: 1800; onTriggered: { root.loud = []; root.why = ""; } }
+	Timer { id: letGo; interval: 1800; onTriggered: { root.loudApps = []; root.why = ""; root.loud = []; } }
 	Timer { running: Settings.duckAuto && root.playing.length > 1; repeat: true; interval: 1000; onTriggered: root.decide() } // "since" ripens
 
 	// ---- lowering and bringing back
-	readonly property bool active: owner !== 0 || loud.length > 0
+	readonly property bool active: owner !== 0 || loud.length > 0 && !leaving
 	readonly property real quiet: owner !== 0 ? 0.2 : Settings.duckLevel
 	property real depth: active ? 1 : 0
 	Behavior on depth { NumberAnimation { duration: 450; easing.type: Easing.InOutQuad } }
@@ -145,7 +159,7 @@ Singleton {
 		if (aloneNode(n)) return true;
 		// (awl's apps' streams carry no process id themselves: audiowatch.py takes their client's)
 		if (owner !== 0) return Number(n.properties["application.process.id"]) === owner || playing.some(s => s.id === n.id && s.chain.includes(owner));
-		return loud.includes(n.id);
+		return loud.includes(n.id) || loudApps.includes(nodeKey(n));
 	}
 	// playback streams (a stream's properties stay empty until it is tracked, so not picked by them)
 	readonly property var streams: Pipewire.nodes.values.filter(n => n.isStream && n.isSink)
@@ -154,16 +168,106 @@ Singleton {
 	PwObjectTracker { objects: Settings.duckAuto || root.active || root.depth > 0 || root.restoring ? root.streams : [] }
 	function known(n: var): bool { return n.ready && !!n.audio && n.audio.volumes.length > 0; }
 
+	// Everything below by node id is about a stream that is there now: PipeWire gives an ended stream's id
+	// to the next one, so it's all dropped with it (onStreamsChanged).
 	property var kept: ({})    // node id → its own volume from before
 	property var lastSet: ({}) // node id → the volume set here, to notice a slider moved
-	// node id → what was going on (situation()) when you changed its volume yourself while it was lowered:
-	// left alone until that changes
-	property var handsOff: ({})
-	function situation(): string { return owner + "|" + loud.join(","); }
+	property var wrote: ({})   // node id → when that was: a change shows a moment later, and that's not you
+	property var seen: ({})    // node id → when it came
+	property var fixed: ({})   // node id → past its start (settle()), its volume is its own
+	property var objects: ({}) // node id → the stream it was then
+	property int lowered: 0    // how many streams are lowered now
+
+	// ---- your own say. It goes by app, not by stream: a player opens a new stream for each song or loop,
+	// and a call for each time it reconnects.
+	// app → the apps it isn't lowered for: you set its volume yourself while they played
+	property var mine: ({})
+	// apps that lower nothing for now: the switch in the bar (DuckPill.qml)
+	property var letBe: ({})
+	// Both hold until that app is really done, its last stream gone for `over` seconds: the call hung up,
+	// the game closed. A pause, a quiet moment or another window in front doesn't end them.
+	property int over: Number(Quickshell.env("AWL_DUCK_OVER") || 20)
+	property var gone: ({}) // app → when its last stream went
+	function nodeKey(n: var): string {
+		const p = n.properties;
+		return String(p["application.name"] || p["node.name"] || p["application.process.binary"] || "").toLowerCase();
+	}
+	// everything that plays now, what lowers the others first
+	function around(): var { return [...new Set(loudApps.concat(playing.filter(s => !own(s)).map(s => key(s))))]; }
+	function free(n: var): bool {
+		if (owner !== 0) return !!mine[nodeKey(n)]?.includes("#" + owner);
+		const m = mine[nodeKey(n)];
+		return !!m && loudApps.length > 0 && loudApps.every(a => m.includes(a));
+	}
+	// The volume of n was changed by you while it was lowered: that's its volume now, and it stays there
+	function choose(n: var, v: real): void {
+		const k = nodeKey(n), m = Object.assign({}, mine);
+		if (!k) return;
+		m[k] = [...new Set((m[k] ?? []).concat(owner !== 0 ? ["#" + owner] : around().filter(a => a !== k)))];
+		for (const o of streams) {
+			if (nodeKey(o) !== k || !(o.id in kept)) continue;
+			if (o !== n && known(o)) put(o, v);
+			delete kept[o.id];
+			delete lastSet[o.id];
+		}
+		if (app(n)) { appOwn[app(n)] = v; delete left[app(n)]; keepApps(); }
+		mine = m; // last: it looks at everything again
+		saveMine();
+		save();
+	}
+	// awl's own sliders say so (Controls.qml, MediaPage.qml); any other mixer's is noticed in apply()
+	function byHand(n: var, v: real): void { if (n.id in kept) choose(n, v); }
+	readonly property bool leaving: owner === 0 && loudApps.length > 0 && loudApps.every(a => letBe[a])
+	// for the bar: something is lowered, or would be without the switch
+	readonly property bool switchable: owner === 0 && loud.length > 0 && (leaving || lowered > 0)
+	property string loudName: "" // the first of them, as it's called
+	function toggleLetBe(): void {
+		if (leaving) letBe = {};
+		else if (loudApps.length) {
+			const m = Object.assign({}, letBe);
+			// not just what's loud now: with a game and a call, the one behind must not lower the music later
+			const last = Math.max(...playing.filter(s => !own(s)).map(s => rank(s)));
+			for (const a of loudApps.concat(playing.filter(s => !own(s) && rank(s) < last).map(s => key(s)))) m[a] = true;
+			letBe = m;
+		}
+		saveMine();
+	}
+	Timer {
+		running: Object.keys(root.mine).length + Object.keys(root.letBe).length > 0
+		repeat: true
+		interval: Math.min(3000, root.over * 250)
+		onTriggered: root.sweep()
+	}
+	function sweep(): void {
+		const here = streams.map(n => nodeKey(n)), now = Date.now(), done = [];
+		for (const a of new Set(Object.keys(letBe).concat(...Object.values(mine)))) {
+			if (a.startsWith("#") ? a === "#" + owner : here.includes(a)) { delete gone[a]; continue; }
+			if (!(a in gone)) gone[a] = now;
+			if (now - gone[a] >= over * 1000) { done.push(a); delete gone[a]; }
+		}
+		if (!done.length) return;
+		const m = {}, l = {};
+		for (const k in mine) { const rest = mine[k].filter(a => !done.includes(a)); if (rest.length) m[k] = rest; }
+		for (const a in letBe) if (!done.includes(a)) l[a] = true;
+		mine = m; letBe = l;
+		saveMine();
+	}
+	// kept while you're logged in, so the shell restarting doesn't forget them
+	FileView {
+		id: mineStore
+		path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/awl-duck-mine.json"
+		printErrors: false
+		atomicWrites: true
+		blockLoading: true
+		Component.onCompleted: { try { const o = JSON.parse(text() || "{}"); root.mine = o.mine ?? {}; root.letBe = o.letBe ?? {}; } catch (e) {} }
+	}
+	function saveMine(): void { mineStore.setText(JSON.stringify({ mine: mine, letBe: letBe })); }
+
 	// app → its own volume, past its streams. A short sound that ends while lowered has its lowered
 	// volume saved by WirePlumber and given to the app's next sound; lowered again from there, it
 	// went down to nothing (Audio Labs' playback, 0.0001). Its own volume comes from here instead.
 	property var appOwn: ({})
+	property var left: ({}) // app → the volume set here last while it was lowered: what WirePlumber may have saved
 	// kept for good (a sound's saved volume outlives a restart), in awl's state folder
 	FileView {
 		id: appStore
@@ -173,61 +277,90 @@ Singleton {
 		blockLoading: true
 		Component.onCompleted: { try { root.appOwn = JSON.parse(text() || "{}") ?? {}; } catch (e) { root.appOwn = {}; } }
 	}
-	function keepApps(): void { appStore.setText(JSON.stringify(appOwn)); }
-	property var fixed: ({})   // node id → already given its app's own volume back
+	Timer { id: keepLater; interval: 400; onTriggered: appStore.setText(JSON.stringify(root.appOwn)) }
+	function keepApps(): void { keepLater.restart(); }
 	function app(n: var): string { return n.properties["application.name"] ?? ""; }
+	function put(n: var, v: real): void {
+		if (Math.abs(n.audio.volume - v) <= 0.0005) return;
+		n.audio.volume = v;
+		wrote[n.id] = Date.now();
+	}
 	onDepthChanged: apply()
 	onLoudChanged: apply()
-	onStreamsChanged: { if (depth > 0) apply(); else giveBack(); }
-	// A new sound that starts at a lowered volume (from a sound that ended while lowered) gets its
-	// app's own volume back
-	function giveBack(): void {
-		for (const n of streams) {
-			if (!known(n) || n.id in fixed || n.id in kept || aloneNode(n)) continue;
-			const own = appOwn[app(n)];
-			fixed[n.id] = true;
-			if (own !== undefined && n.audio.volume < own * Math.max(quiet, 0.2) + 0.01) n.audio.volume = own;
+	onMineChanged: apply()
+	onStreamsChanged: {
+		const ids = {}, now = Date.now();
+		for (const n of streams) ids[n.id] = n;
+		for (const about of [kept, lastSet, wrote, seen, fixed]) for (const id in about) if (!ids[id] || ids[id] !== objects[id]) delete about[id];
+		for (const n of streams) if (!(n.id in seen)) seen[n.id] = now;
+		objects = ids;
+		young.restart();
+	}
+	// A new stream is left a moment first: WirePlumber is still giving it the volume it remembers
+	Timer { id: young; interval: 350; onTriggered: { root.apply(); if (root.streams.some(n => !(n.id in root.fixed))) restart(); } }
+	// Past that moment, the volume a stream has as its own: what it started with, or its app's own volume
+	// when that was one it had been lowered to. NaN: not yet
+	function settled(n: var): real {
+		if (n.id in fixed) return n.audio.volume;
+		if (Date.now() - (seen[n.id] ?? 0) < 300) return NaN;
+		fixed[n.id] = true;
+		const own = appOwn[app(n)], v = n.audio.volume, l = left[app(n)];
+		if (own !== undefined && Math.abs(v - own) < 0.006) return own; // it, but for rounding
+		if (own === undefined || aloneNode(n) || v >= own) return v;
+		return v < own * Math.max(quiet, 0.2) + 0.01 || l !== undefined && Math.abs(v - l) < 0.03 ? own : v;
+	}
+	// You (or the app) changed a volume while nothing was lowered: that's the app's own from then on
+	Instantiator {
+		model: root.streams
+		delegate: Connections {
+			required property var modelData
+			target: modelData.audio
+			function onVolumesChanged() { noteLater.restart(); }
+		}
+	}
+	Timer {
+		id: noteLater
+		interval: 800 // past the volumes set here
+		onTriggered: {
+			if (root.depth > 0 || root.restoring) return;
+			for (const n of root.streams) {
+				const a = root.app(n);
+				if (!a || !root.known(n) || !(n.id in root.fixed) || Math.abs((root.appOwn[a] ?? -1) - n.audio.volume) < 0.006) continue;
+				root.appOwn[a] = n.audio.volume;
+				delete root.left[a];
+				root.keepApps();
+			}
 		}
 	}
 	function apply(): void {
+		if (restoring) return; // the volumes from before a restart come first
 		const factor = 1 - depth * (1 - quiet);
 		let changed = false;
 		for (const n of streams) {
 			if (!known(n)) continue;
 			const id = n.id;
-			const lower = depth > 0 && !keeps(n);
-			if (id in handsOff) {
-				if (handsOff[id] === situation()) continue;
-				delete handsOff[id]; // things changed: lowered again, from the volume you gave it
-			}
-			if (lower) {
-				if (!(id in kept)) {
-					const own = appOwn[app(n)];
-					// started at a volume lowered before (see appOwn): its app's own volume, not that
-					kept[id] = own !== undefined && n.audio.volume < own * Math.max(quiet, 0.2) + 0.01 ? own : n.audio.volume;
-					if (app(n) && appOwn[app(n)] !== kept[id]) { appOwn[app(n)] = kept[id]; keepApps(); }
-					changed = true;
-				}
-				else if (id in lastSet && Math.abs(n.audio.volume - lastSet[id]) > 0.02) {
-					// changed by hand meanwhile: that's its volume now, and it stays there
-					handsOff[id] = situation();
-					delete kept[id];
-					delete lastSet[id];
-					if (app(n)) { appOwn[app(n)] = n.audio.volume; keepApps(); }
-					changed = true;
-					continue;
-				}
-				const to = kept[id] * factor;
-				if (Math.abs(n.audio.volume - to) > 0.002) n.audio.volume = to;
-				lastSet[id] = to;
-			} else if (id in kept) {
-				n.audio.volume = kept[id];
+			if (!(id in kept)) {
+				const own = settled(n);
+				if (isNaN(own)) continue;
+				if (depth <= 0 || keeps(n) || free(n)) { put(n, own); continue; }
+				kept[id] = own;
+				if (app(n) && appOwn[app(n)] !== own) { appOwn[app(n)] = own; keepApps(); }
+				changed = true;
+			} else if (depth <= 0 || keeps(n) || free(n)) {
+				put(n, kept[id]);
 				delete kept[id];
 				delete lastSet[id];
+				delete left[app(n)];
 				changed = true;
+				continue;
+			} else if (id in lastSet && Date.now() - (wrote[id] ?? 0) > 700 && Math.abs(n.audio.volume - lastSet[id]) > 0.02) {
+				choose(n, n.audio.volume); // changed by hand meanwhile
+				continue;
 			}
+			const to = kept[id] * factor;
+			if (Math.abs((lastSet[id] ?? -1) - to) > 0.0005) { put(n, to); lastSet[id] = to; left[app(n)] = to; }
 		}
-		if (depth <= 0) { kept = {}; lastSet = {}; handsOff = {}; changed = true; }
+		lowered = Object.keys(kept).length;
 		if (changed) save();
 	}
 	// streams that start while others are lowered go quiet too
@@ -266,10 +399,10 @@ Singleton {
 			for (const n of root.streams) {
 				const was = root.toRestore[String(n.id)];
 				if (!was || !root.known(n)) continue;
-				if (was.serial === root.serial(n) && typeof was.volume === "number") n.audio.volume = was.volume;
+				if (was.serial === root.serial(n) && typeof was.volume === "number") { root.fixed[n.id] = true; root.put(n, was.volume); }
 				delete root.toRestore[String(n.id)];
 			}
-			if (!Object.keys(root.toRestore).length || ++tries > 10) { stop(); root.restoring = false; root.toRestore = {}; root.save(); }
+			if (!Object.keys(root.toRestore).length || ++tries > 10) { stop(); root.restoring = false; root.toRestore = {}; root.apply(); root.save(); }
 		}
 	}
 	Component.onDestruction: { // leaving: everything back up

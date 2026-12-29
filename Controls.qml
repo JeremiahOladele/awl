@@ -276,7 +276,7 @@ Item {
 				usable: nodes.every(n => n.ready)
 				silent: nodes.every(n => n.audio?.muted ?? false)
 				value: Math.min(1, Math.max(...nodes.map(n => n.audio?.volume ?? 0)))
-				onMoved: v => { for (const n of nodes) { n.audio.volume = v; if (v > 0) n.audio.muted = false; } }
+				onMoved: v => { for (const n of nodes) { n.audio.volume = v; Duck.byHand(n, v); if (v > 0) n.audio.muted = false; } }
 				onIconClicked: { const to = !silent; for (const n of nodes) n.audio.muted = to; }
 				Image {
 					anchors.centerIn: parent
