@@ -2,9 +2,12 @@ import QtQuick
 import QtWebEngine
 import Flare.Native
 
-// What Flare plays, for the desktop: the tab (or the music panel's site, or awl's built-in music) playing music or a video is
-// told to Native, which shows Flare as a media player on the session bus (MPRIS) while there is one;
-// play, pause, skip and seek asked from there are done in that page.
+// What Flare plays, for the desktop: told to Native, which shows it as media players on the session bus
+// (MPRIS); play, pause, skip and seek asked from there are done in that page. Flare's music (the music
+// panel, awl's built-in music) is one player, "Flare Music", and each tab with a song or a video is
+// one of its own, so a tab never takes the music's place.
+// Calls (Google Meet and the like) and the short sounds sites make aren't songs: they're no player at
+// all. A call still lowers Flare's music while it lasts.
 //
 // Every page gets `script` (in the page's own world, before its scripts run): it remembers what the
 // page's media buttons do (navigator.mediaSession's action handlers, which can't be read back) and
@@ -56,12 +59,29 @@ Item {
 		const play = HTMLMediaElement.prototype.play;
 		HTMLMediaElement.prototype.play = function () { f.last = this; seen.add(this); f.own(this); return play.apply(this, arguments); };
 		document.addEventListener('play', e => { f.last = e.target; seen.add(e.target); f.own(e.target); }, true);
+		// Live sound or pictures (a call's people, your own camera) come as a MediaStream, not as a file
+		f.live = e => typeof MediaStream !== 'undefined' && e.srcObject instanceof MediaStream;
+		// A page in a call: it plays someone live, or it has a hang-up button for the browser to show
+		f.inCall = () => !!f.actions.hangup || [...new Set([...document.querySelectorAll('video, audio'), ...seen])]
+			.some(e => f.live(e) && !e.paused && e.srcObject.active);
+		// A song or a video: not live, and not a short sound (a message coming in, a click), unless the
+		// page says what it is. One still loading has no length yet: only counted once it had one.
+		const long = new WeakSet();
+		f.media = e => {
+			if (f.live(e)) return false;
+			if (ms && ms.metadata && ms.metadata.title) return true;
+			if (e.duration >= 5) long.add(e); // (endless, as a radio is, too)
+			return isNaN(e.duration) ? long.has(e) : e.duration >= 5;
+		};
 		// the one that plays: a playing one (the longest), else the one that played last
 		f.pick = () => {
 			const all = [...document.querySelectorAll('video, audio')];
 			if (f.last && !all.includes(f.last)) all.push(f.last);
+			return f.choose(all.filter(f.media));
+		};
+		f.choose = all => {
 			const live = all.filter(e => !e.paused && !e.ended).sort((a, b) => (b.duration || 0) - (a.duration || 0));
-			return live[0] || (f.last && f.last.currentTime > 0 ? f.last : null);
+			return live[0] || (f.last && all.includes(f.last) && f.last.currentTime > 0 ? f.last : null);
 		};
 		// Repeat and shuffle. YouTube Music's shuffle is a one-off: it mixes the queue up, nothing stays on.
 		const q = s => document.querySelector(s);
@@ -144,6 +164,7 @@ Item {
 			for (let i = 0; i < 3 && s.shuffled() !== on; i++) b.click();
 		};
 		f.state = () => {
+			if (f.inCall()) return { call: true };
 			const el = f.pick(), m = ms && ms.metadata;
 			try { f.hold(); if (el) f.fixVolume(el); } catch (e) {}
 			if (!el && !(m && m.title)) return null;
@@ -195,8 +216,14 @@ Item {
 	}
 	property var heard: ({})     // pages that have made a sound: asked until they have no media
 	property var startedAt: ({}) // when each started playing, to follow the newest
-	property string current: ""  // the page the desktop is shown
-	property var last: null      // its last state
+	// player (its name on the bus) → the page it shows, and that page's last state
+	property var current: ({})
+	property var last: ({})
+	readonly property int pausedTabs: 4 // tabs with something paused, listed at most: the latest
+
+	// The player a page belongs to: Flare's music, or its own (a tab; the page sent to awl's side panel)
+	function isMusic(key: string): bool { return !key.startsWith("t:") && key !== "h:side"; }
+	function playerOf(key: string): string { return isMusic(key) ? "music" : key === "h:side" ? "side" : "tab_" + key.slice(2).replace(/[^A-Za-z0-9]/g, "_"); }
 
 	Timer {
 		interval: 1000
@@ -230,43 +257,62 @@ Item {
 			});
 		}
 	}
-	// The newest that plays, else the one shown before if it still has something
+	// Each player shows the newest of its pages that plays, else the one it showed before if that still
+	// has something
 	function choose(all: var, got: var): void {
 		const now = Date.now();
 		for (const k in got) {
 			if (!got[k]) { delete heard[k]; continue; }
+			if (got[k].call) continue;
 			if (got[k].playing && !playingNow[k]) startedAt[k] = now; // just started
 		}
 		playingNow = {};
 		for (const k in got) if (got[k] && got[k].playing) playingNow[k] = true;
-		// A video playing in a tab lowers Flare's own music (the music panel, awl's built-in music) to a
-		// quarter until it stops; both come from Flare, so the desktop can't tell them apart (Duck.qml)
-		const tabPlays = Object.keys(playingNow).some(k => k.startsWith("t:"));
+		// A video playing in a tab, or a call, lowers Flare's own music (the music panel, awl's built-in
+		// music) to a quarter until it stops; both come from Flare, so the desktop can't tell them apart (Duck.qml)
+		const tabPlays = Object.keys(got).some(k => !isMusic(k) && got[k] && (got[k].call || got[k].playing));
 		for (const k in all) {
-			if (k.startsWith("t:")) continue;
+			if (!isMusic(k)) continue;
 			const g = tabPlays && playingNow[k] ? root.musicUnderVideo : 1;
 			if (g !== 1 || (gains[k] ?? 1) !== 1) {
 				all[k].view.runJavaScript(`window.__flare && window.__flare.setGain && window.__flare.setGain(${g})`);
 				gains[k] = g;
 			}
 		}
-		const playing = Object.keys(got).filter(k => got[k] && got[k].playing).sort((a, b) => (startedAt[b] ?? 0) - (startedAt[a] ?? 0));
-		let pick = playing[0] ?? (got[current] ? current : "");
-		if (!pick && current && all[current] && !(current in got) && last) pick = current; // frozen: as it was
-		current = pick;
-		if (!pick) { last = null; Native.mediaState({ has: false }); return; }
-		const r = got[pick] ?? last;
-		const page = all[pick];
-		const url = page ? page.view.url.toString() : "";
-		const host = url.replace(/^\w+:\/\/(www\.)?/, "").split("/")[0];
-		last = Object.assign({}, r, { key: pick });
-		if (page && r.want) remember(page, host, r.want);
-		Native.mediaState({
-			has: true, playing: r.playing, title: r.title || (page ? page.view.title : "") || host, artist: r.artist || host,
-			album: r.album, art: r.art, url: url, length: r.length, position: r.position,
-			canNext: r.canNext, canPrev: r.canPrev, canSeek: r.canSeek, volume: r.volume ?? 1,
-			loop: r.loop ?? "None", shuffle: r.shuffle ?? false
-		});
+		// the pages of each player
+		const of = {};
+		for (const k in all) {
+			const p = playerOf(k);
+			if (!of[p]) of[p] = [];
+			of[p].push(k);
+		}
+		const has = k => !!got[k] && !got[k].call;
+		const picks = {};
+		for (const p in of) {
+			const was = current[p] ?? "";
+			const playing = of[p].filter(k => playingNow[k]).sort((a, b) => (startedAt[b] ?? 0) - (startedAt[a] ?? 0));
+			const pick = playing[0] // else the one from before (one not asked, being frozen, is as it was), else any
+				|| (has(was) || was && all[was] && !(was in got) && last[p] ? was : of[p].find(has));
+			if (pick) picks[p] = pick;
+		}
+		// not a long list of tabs paused long ago
+		const paused = Object.keys(picks).filter(p => p !== "music" && !playingNow[picks[p]]).sort((a, b) => (startedAt[picks[b]] ?? 0) - (startedAt[picks[a]] ?? 0));
+		for (const p of paused.slice(pausedTabs)) delete picks[p];
+		for (const p in current) if (!picks[p]) { delete last[p]; Native.mediaState(p, "", { has: false }); }
+		current = picks;
+		for (const p in picks) {
+			const pick = picks[p], page = all[pick], r = got[pick] ?? last[p];
+			const url = page.view.url.toString();
+			const host = url.replace(/^\w+:\/\/(www\.)?/, "").split("/")[0];
+			last[p] = Object.assign({}, r);
+			if (r.want) remember(page, host, r.want);
+			Native.mediaState(p, p === "music" ? "Flare Music" : "Flare", {
+				has: true, playing: r.playing, title: r.title || page.view.title || host, artist: r.artist || host,
+				album: r.album, art: r.art, url: url, length: r.length, position: r.position,
+				canNext: r.canNext, canPrev: r.canPrev, canSeek: r.canSeek, volume: r.volume ?? 1,
+				loop: r.loop ?? "None", shuffle: r.shuffle ?? false
+			});
+		}
 	}
 	property var playingNow: ({})
 	property var gains: ({})                      // the music pages lowered, and how far
@@ -290,8 +336,8 @@ Item {
 	// ---- What the desktop asks ----
 	Connections {
 		target: Native
-		function onMediaCommand(what, arg) {
-			const page = root.pages()[root.current];
+		function onMediaCommand(player, what, arg) {
+			const page = root.pages()[root.current[player] ?? ""], last = root.last[player];
 			if (!page) return;
 			if (what === "raise") {
 				if (page.site) { root.host.raised(page.site); return; }
@@ -303,9 +349,9 @@ Item {
 				return;
 			}
 			root.send(page, what, arg);
-			if (what === "volume" && root.last) root.last.volume = Number(arg); // so the next report doesn't undo it
-			if (what === "loop" && root.last) root.last.loop = ["None", "Track", "Playlist"][Number(arg)] ?? "None";
-			if (what === "shuffle" && root.last) root.last.shuffle = Number(arg) === 1;
+			if (what === "volume" && last) last.volume = Number(arg); // so the next report doesn't undo it
+			if (what === "loop" && last) last.loop = ["None", "Track", "Playlist"][Number(arg)] ?? "None";
+			if (what === "shuffle" && last) last.shuffle = Number(arg) === 1;
 			soon.restart();
 		}
 	}

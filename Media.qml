@@ -7,7 +7,7 @@ import Quickshell.Services.Pipewire
 import QtQuick
 
 // What is playing, for the island (Island.qml) and the top panel's Media tab (MediaPage.qml):
-// apps' media players (MPRIS), but never a wallpaper's (Wallpaper Engine and the like:
+// apps' media players (MPRIS; Flare has one for its music and one for each tab that plays), but never a wallpaper's (Wallpaper Engine and the like:
 // scripts/media.py looks at who runs each player). The one that started playing last wins; a
 // paused one stays a minute, or while the island is hovered. A triple click on the island's
 // picture hides it for that track; another track, or the same one started over, brings it back.
@@ -74,6 +74,7 @@ Singleton {
 	function entryOf(p: var): var { return p?.desktopEntry ? Apps.find(p.desktopEntry) : null; }
 	function appName(p: var): string {
 		if (!p) return "";
+		if (p.desktopEntry === "awl-flare" && p.identity) return p.identity; // "Flare Music", or "Flare" for a tab
 		return entryOf(p)?.name || p.identity || p.desktopEntry || p.dbusName.replace(/^org\.mpris\.MediaPlayer2\./, "").split(".")[0];
 	}
 	function appIcon(p: var): string {

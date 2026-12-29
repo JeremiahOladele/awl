@@ -10,7 +10,8 @@
 //  - one Flare at a time: starting it again hands the address to the open window
 //  - saved passwords, kept in the system keyring (the Secret Service: KWallet here), never in a file
 //  - what plays, for the desktop: while a page has music or a video, Flare is a media player on the
-//    session bus (MPRIS), so awl's island and Media tab show it and can play, pause, skip and seek
+//    session bus (MPRIS), so awl's island and Media tab show it and can play, pause, skip and seek.
+//    Its music is one player and each tab that plays another, so they can be told apart
 //  - awl's built-in Spotify and YouTube Music (MusicHost.qml): their sites live here, signed in with
 //    Flare's profile; awl talks to them over $XDG_RUNTIME_DIR/flare-music.sock (a line of JSON each
 //    way) and Flare lays the site over awl's top panel when it's to be seen, as a layer surface.
@@ -135,13 +136,17 @@ static const SecretSchema *loginSchema() {
 	return &schema;
 }
 
-// ---- What plays, for the desktop (MPRIS: org.mpris.MediaPlayer2.flare) ----
-// The QML (MediaWatch.qml) tells what the page playing has, with Native.mediaState; the desktop's
-// asks come back as Native.mediaCommand. The name is only on the bus while there is something.
+// ---- What plays, for the desktop (MPRIS: org.mpris.MediaPlayer2.flare.NAME) ----
+// The QML (MediaWatch.qml) tells what each player has, with Native.mediaState; the desktop's asks come
+// back as Native.mediaCommand. A player is only on the bus while it has something. Each has its own
+// connection to the bus: they all have to be at the same path there.
 class Mpris : public QObject {
 	Q_OBJECT
 public:
-	explicit Mpris(QObject *parent);
+	Mpris(const QString &name, const QString &identity, QObject *parent);
+	~Mpris() override;
+	const QString name, identity;
+	QDBusConnection bus;
 
 	void update(const QVariantMap &s) {
 		if (!s.value("has").toBool()) { hide(); return; }
@@ -196,7 +201,7 @@ public:
 		const double vol = s.value("volume", 1.0).toDouble();
 		if (std::abs(vol - volume) > 0.005 || !shown) { volume = vol; changed["Volume"] = volume; }
 		if (!shown) {
-			shown = QDBusConnection::sessionBus().registerService("org.mpris.MediaPlayer2.flare");
+			shown = bus.registerService(service());
 			return; // asked for whole when it appears
 		}
 		tell(changed);
@@ -229,11 +234,12 @@ public:
 		if (changed.isEmpty() || !shown) return;
 		QDBusMessage sig = QDBusMessage::createSignal("/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "PropertiesChanged");
 		sig << QString("org.mpris.MediaPlayer2.Player") << changed << QStringList();
-		QDBusConnection::sessionBus().send(sig);
+		bus.send(sig);
 	}
+	QString service() const { return "org.mpris.MediaPlayer2.flare." + name; }
 	void hide() {
 		if (!shown) return;
-		QDBusConnection::sessionBus().unregisterService("org.mpris.MediaPlayer2.flare");
+		bus.unregisterService(service());
 		shown = false;
 	}
 	qlonglong position() const {
@@ -276,7 +282,7 @@ public:
 	explicit MprisRoot(Mpris *m) : QDBusAbstractAdaptor(m), m(m) {}
 	bool no() const { return false; }
 	bool yes() const { return true; }
-	QString identity() const { return "Flare"; }
+	QString identity() const { return m->identity; }
 	QString desktopEntry() const { return "awl-flare"; }
 	QStringList none() const { return {}; }
 public slots:
@@ -339,11 +345,22 @@ private:
 	Mpris *m;
 };
 
-Mpris::Mpris(QObject *parent) : QObject(parent) {
+static QDBusConnection playerBus() {
+	static int made = 0; // never the same name twice: one going away mustn't close the next one's
+	return QDBusConnection::connectToBus(QDBusConnection::SessionBus, "flare-player-" + QString::number(++made));
+}
+
+Mpris::Mpris(const QString &name, const QString &identity, QObject *parent)
+	: QObject(parent), name(name), identity(identity), bus(playerBus()) {
 	new MprisRoot(this);
 	new MprisPlayer(this);
 	since.start();
-	QDBusConnection::sessionBus().registerObject("/org/mpris/MediaPlayer2", this);
+	bus.registerObject("/org/mpris/MediaPlayer2", this);
+}
+Mpris::~Mpris() {
+	hide();
+	bus.unregisterObject("/org/mpris/MediaPlayer2");
+	QDBusConnection::disconnectFromBus(bus.name());
 }
 
 class Native : public QObject {
@@ -381,14 +398,28 @@ public:
 			emit fileChanged(p);
 		});
 		QDir().mkpath(dataDir());
-		mpris = new Mpris(this);
-		connect(mpris, &Mpris::command, this, &Native::mediaCommand);
 	}
-	// What the page that plays has (MediaWatch.qml): { has, playing, title, artist, album, art, url,
-	// length, position (seconds), canNext, canPrev, canSeek, loop (None, Track, Playlist), shuffle }.
-	// has false takes Flare off the bus.
-	Q_INVOKABLE void mediaState(const QVariantMap &s) { mpris->update(s); }
-	Mpris *mpris = nullptr;
+	// What a player has (MediaWatch.qml): { has, playing, title, artist, album, art, url, length,
+	// position (seconds), canNext, canPrev, canSeek, loop (None, Track, Playlist), shuffle }. name: what
+	// it's called on the bus (letters, digits and _); identity: what it's called to you. has false
+	// takes it off the bus.
+	Q_INVOKABLE void mediaState(const QString &name, const QString &identity, const QVariantMap &s) {
+		Mpris *p = players.value(name);
+		if (!s.value("has").toBool()) {
+			if (!p) return;
+			players.remove(name);
+			p->hide();
+			p->deleteLater();
+			return;
+		}
+		if (!p) {
+			p = new Mpris(name, identity, this);
+			players.insert(name, p);
+			connect(p, &Mpris::command, this, [this, name](const QString &what, double arg) { emit mediaCommand(name, what, arg); });
+		}
+		p->update(s);
+	}
+	QHash<QString, Mpris *> players;
 
 	QString dataDir() const { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/flare"; }
 	QString home() const { return QDir::homePath(); }
@@ -626,7 +657,7 @@ signals:
 	void loginsChanged();
 	void loginsListed(const QVariantList &logins);
 	void done(int id, bool ok, const QString &value); // answers saveLogin and password
-	void mediaCommand(const QString &what, double arg); // the desktop asks: play, pause, playpause, next, previous, seek (to, seconds), volume (0..1), raise
+	void mediaCommand(const QString &player, const QString &what, double arg); // the desktop asks one of the players: play, pause, playpause, next, previous, seek (to, seconds), volume (0..1), raise
 
 public:
 	void open(const QString &url) { emit opened(url); }
