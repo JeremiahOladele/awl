@@ -22,6 +22,11 @@ AppWindow {
 	property string sort: "prominence"
 	property bool grid: false
 	property bool showDetails: true
+	// A narrow window (two side by side) has room for the list or the details pane, not both: the pane
+	// stays away there until it's asked for
+	readonly property bool cramped: width < 1000
+	property bool detailsAnyway: false
+	readonly property bool detailsOn: cramped ? detailsAnyway : showDetails
 	property string found: "all"   // narrows a search: all, name, words, picture
 	readonly property string query: search.text.trim()
 
@@ -186,6 +191,16 @@ AppWindow {
 			} else rows.append(row);
 		}
 		if (from === 0 && rows.count > list.length) rows.remove(list.length, rows.count - list.length);
+		if (from === 0 && pasted.length) {
+			const c = {}; let first = -1;
+			for (let i = 0; i < rows.count; i++) { const r = rows.get(i); if (pasted.includes(r.path)) { c[r.fid] = true; if (first < 0) first = i; } }
+			pasted = [];
+			if (first >= 0) {
+				select(rows.get(first).fid);
+				chosen = c;
+				Qt.callLater(() => table.show(first));
+			}
+		}
 		if (picked < 0 && rows.count && page === "files") select(rows.get(0).fid);
 	}
 	function fetchDetails(fid: int): void {
@@ -234,7 +249,7 @@ AppWindow {
 		return out;
 	}
 	// Takes a part the search understood ("last week") out of the search
-	function unsay(at: int, to: int): void { search.text = (query.slice(0, at) + " " + query.slice(to)).replace(/\s+/g, " ").trim(); }
+	function unsay(at: int, to: int): void { search.text = (query.slice(0, at) + " " + query.slice(to)).replace(/\s+/g, " ").replace(/(\s*,)+/g, ",").replace(/^[\s,]+|[\s,]+$/g, ""); }
 	function likeThis(fid: int, name: string): void { likeName = name; search.text = ""; filters = []; show("like:" + fid); }
 	// Shows a file in the viewer; one Files Plus can't show opens in the app the computer has for it
 	// (`here`: stepping through files in the viewer, which shows even those, without starting apps)
@@ -276,21 +291,61 @@ AppWindow {
 	function copyPath(path: string): void { Quickshell.clipboardText = path; say("Path copied"); }
 	function uri(path: string): string { return "file://" + path.split("/").map(encodeURIComponent).join("/"); }
 	function copyFile(path: string): void { copyFiles([path]); }
-	function copyFiles(paths: var): void {
-		Quickshell.execDetached(["wl-copy", "-t", "text/uri-list", paths.map(root.uri).join("\r\n")]);
-		say(paths.length === 1 ? "File copied: paste it into another app" : `${paths.length} files copied: paste them into another app`);
+	function copyFiles(paths: var): void { clip(paths, false, "copied"); }
+	function cutFiles(paths: var): void { clip(paths, true, "cut"); }
+	function clip(paths: var, cut: bool, did: string): void {
+		if (!paths.length) return;
+		const what = paths.length === 1 ? `“${paths[0].split("/").pop()}”` : `${paths.length} files`;
+		backend.ask("clip", { paths: paths, cut: cut }, m => root.say(m.error ? m.error
+			: cut ? `${what} cut: open a folder and paste to move ${paths.length === 1 ? "it" : "them"} there`
+			: `${what} ${did}: paste into a folder or another app`));
 	}
+	// The folder shown, or "" (All files, a tag... are in no one place, so nothing can be pasted there)
+	readonly property string folderHere: page === "files" && view.startsWith("folder:") ? view.slice(7).replace(/\/$/, "") || "/" : ""
+	property bool pasting: false
+	property bool slow: false // it takes a while: a note says so until it's done
+	onPastingChanged: { slow = false; if (pasting) slowPaste.restart(); else slowPaste.stop(); }
+	Timer { id: slowPaste; interval: 400; onTriggered: root.slow = true }
+	property var pasted: [] // paths just pasted: chosen once they're in the list
+	function pasteHere(): void {
+		if (folderHere) pasteInto(folderHere); else say("Open a folder first, then paste into it");
+	}
+	function pasteInto(folder: string): void {
+		if (pasting) { say("Still pasting the last ones"); return; }
+		pasting = true;
+		backend.ask("paste", { folder: folder }, m => {
+			root.pasting = false;
+			const n = m.count ?? 0;
+			if (n && folder === root.folderHere) { root.pasted = m.paths; root.reload(); }
+			if (m.error) root.say((n ? `${n} pasted. ` : "") + m.error);
+			else if (!n && m.skipped) root.say(m.skipped === 1 ? "It's already in this folder" : "They're already in this folder");
+			else root.say((n === 1 ? `“${m.paths[0].split("/").pop()}”` : `${n} files`) + (m.cut ? " moved to " : " pasted into ") + m.folder);
+		});
+	}
+	// Another window, on its own (a folder: showing it)
+	function newWindow(folder: string): void { Quickshell.execDetached([Quickshell.shellPath("scripts/files-plus"), "open"].concat(folder ? [folder] : [])); }
 	// Moving to another folder: the folder picker chooses where (starting in the folder shown, or the
 	// file's own); the engine moves them and keeps their tags, links and prominence
-	property var moving: []
-	property string movePick: ""
 	function moveTo(fids: var): void {
-		if (!fids.length || mover.running) return;
-		moving = fids;
-		movePick = (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/awl-files-move-" + Date.now() + ".json";
+		if (!fids.length) return;
 		const from = view.startsWith("folder:") ? view.slice(7) : (pathsOf(fids)[0] ?? "").replace(/\/[^/]*$/, "");
-		const req = { mode: "folder", title: fids.length === 1 ? "Move to which folder?" : `Move ${fids.length} files to which folder?`,
-			accept: "Move here", app: "Files Plus", folder: from, out: movePick, filters: [], multiple: false };
+		pickFolder(fids.length === 1 ? "Move to which folder?" : `Move ${fids.length} files to which folder?`, "Move here", from, folder => {
+			root.backend.ask("move", { files: fids, folder: folder }, m => {
+				if (m.error && !m.count) { root.say(m.error); return; }
+				root.say((m.count === 1 ? "Moved to " : `${m.count} files moved to `) + m.folder + (m.error ? ". " + m.error : ""));
+				root.chosen = {};
+				root.picked = -1; root.file = null;
+				root.reload();
+			});
+		});
+	}
+	property var pickThen: null // what to do with the folder picked
+	property string movePick: ""
+	function pickFolder(title: string, accept: string, from: string, then: var): void {
+		if (mover.running) return;
+		pickThen = then;
+		movePick = (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/awl-files-move-" + Date.now() + ".json";
+		const req = { mode: "folder", title: title, accept: accept, app: "Files Plus", folder: from, out: movePick, filters: [], multiple: false };
 		mover.environment = { AWL_PICK: JSON.stringify(req) };
 		mover.running = true;
 	}
@@ -305,17 +360,11 @@ AppWindow {
 		printErrors: false
 		onLoaded: {
 			let a; try { a = JSON.parse(text()); } catch (e) { return; }
-			const fids = root.moving;
-			root.moving = [];
-			if (a.response !== 0 || !a.paths?.length || !fids.length) return;
+			const then = root.pickThen;
+			root.pickThen = null;
+			if (a.response !== 0 || !a.paths?.length || !then) return;
 			Quickshell.execDetached(["rm", "-f", root.movePick]);
-			root.backend.ask("move", { files: fids, folder: decodeURIComponent(a.paths[0]).replace(/^file:\/\//, "") }, m => {
-				if (m.error && !m.count) { root.say(m.error); return; }
-				root.say((m.count === 1 ? "Moved to " : `${m.count} files moved to `) + m.folder + (m.error ? ". " + m.error : ""));
-				root.chosen = {};
-				root.picked = -1; root.file = null;
-				root.reload();
-			});
+			then(decodeURIComponent(a.paths[0]).replace(/^file:\/\//, ""));
 		}
 	}
 	// gio, not xdg-open: outside KDE, xdg-open judges a file by what is in it, so a note (.nt) looks like a zip
@@ -375,7 +424,15 @@ AppWindow {
 		extend = !!(event.modifiers & Qt.ShiftModifier);
 		if (event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier)) { search.focusIt(); event.accepted = true; }
 		else if (event.key === Qt.Key_A && (event.modifiers & Qt.ControlModifier) && page === "files") { chooseAll(); event.accepted = true; }
+		else if (event.key === Qt.Key_C && (event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)) {
+			const paths = pathsOf(targets()); // the files chosen, or else the folder shown
+			if (paths.length) copyPath(paths.join("\n")); else if (folderHere) copyPath(folderHere);
+			event.accepted = true;
+		}
 		else if (event.key === Qt.Key_C && (event.modifiers & Qt.ControlModifier) && page === "files" && targets().length) { copyFiles(pathsOf(targets())); event.accepted = true; }
+		else if (event.key === Qt.Key_X && (event.modifiers & Qt.ControlModifier) && page === "files" && targets().length && !pickedBinned) { cutFiles(pathsOf(targets())); event.accepted = true; }
+		else if (event.key === Qt.Key_V && (event.modifiers & Qt.ControlModifier) && page === "files") { pasteHere(); event.accepted = true; }
+		else if (event.key === Qt.Key_N && (event.modifiers & Qt.ControlModifier)) { newWindow(folderHere); event.accepted = true; }
 		else if (event.key === Qt.Key_Space && page === "files" && (peeking || picked >= 0)) { peeking = !peeking; event.accepted = true; }
 		else if (event.key === Qt.Key_Escape) {
 			if (peeking) peeking = false;
@@ -494,6 +551,7 @@ AppWindow {
 			Flat { id: tagButton; text: "Tag"; icon: "tag"; enabled: root.file !== null; onClicked: root.many ? manyTags.show(tagButton) : details.addTag() }
 			Flat { id: linkButton; text: root.many ? "Link together" : "Link"; icon: "link"; enabled: root.file !== null; onClicked: root.many ? linkMany.ask(linkButton) : root.page = "links" }
 			Flat { text: "Copy"; icon: "copy"; enabled: root.file !== null; onClicked: root.copyFiles(root.pathsOf(root.targets())) }
+			Flat { text: "Paste"; icon: "paste"; visible: root.folderHere !== ""; enabled: !root.pasting; onClicked: root.pasteInto(root.folderHere) }
 			Flat { text: root.many ? `Move ${root.chosenIds.length} to…` : "Move to…"; icon: "move"; enabled: root.file !== null; onClicked: root.moveTo(root.targets()) }
 			Flat { text: "Rename"; icon: "edit"; enabled: root.file !== null && !root.many; onClicked: details.rename() }
 			// in an open vault: take the chosen files back out instead
@@ -547,7 +605,8 @@ AppWindow {
 				onClicked: sortMenu.show(sortButton)
 			}
 			Flat { text: root.grid ? "View: Pictures" : "View: Details"; icon: root.grid ? "grid" : "list"; onClicked: root.grid = !root.grid }
-			Flat { text: "Details pane"; icon: "info"; on: root.showDetails; onClicked: root.showDetails = !root.showDetails }
+			Flat { text: "Details pane"; icon: "info"; on: root.detailsOn; onClicked: if (root.cramped) root.detailsAnyway = !root.detailsAnyway; else root.showDetails = !root.showDetails }
+			Flat { text: "New window"; icon: "window"; onClicked: root.newWindow(root.folderHere) }
 		}
 		Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: FilesLook.line }
 	}
@@ -568,7 +627,7 @@ AppWindow {
 	Item {
 		id: middle
 		anchors { left: side.right; leftMargin: 1; right: parent.right; top: bar.visible ? bar.bottom : top.bottom; bottom: parent.bottom }
-		readonly property bool withDetails: root.showDetails && (root.page === "files" || root.page === "viewer")
+		readonly property bool withDetails: root.detailsOn && (root.page === "files" || root.page === "viewer")
 
 		Item {
 			id: center
@@ -628,14 +687,14 @@ AppWindow {
 
 	// Short notes at the bottom: "Path copied"
 	Rectangle {
-		anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: root.message ? 22 : -50 }
+		anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: root.message || root.slow ? 22 : -50 }
 		Behavior on anchors.bottomMargin { NumberAnimation { duration: Theme.ms(220); easing.type: Easing.OutCubic } }
 		width: note.width + 36
 		height: 40
 		radius: 20
 		color: Theme.text
 		z: 40
-		Text { id: note; anchors.centerIn: parent; text: root.message; color: Theme.inverse; font { pixelSize: 13; weight: Font.DemiBold } }
+		Text { id: note; anchors.centerIn: parent; text: root.message || (root.slow ? "Pasting…" : ""); color: Theme.inverse; font { pixelSize: 13; weight: Font.DemiBold } }
 	}
 
 	FilesPopup {
@@ -660,6 +719,45 @@ AppWindow {
 			}
 		}
 	}
+	// A folder right-clicked (one inside the folder shown, or a part of where it is)
+	FilesPopup {
+		id: folderMenu
+		boxWidth: 220
+		property string folder: ""
+		Column {
+			x: 6
+			y: 6
+			width: 208
+			Repeater {
+				model: [["window", "Open in a new window"], ["copy", "Copy path"], ["folder", "Copy folder"], ["paste", "Paste into it"]]
+				Rectangle {
+					required property var modelData
+					width: 208
+					height: 36
+					radius: 9
+					color: Qt.alpha(Theme.text, act.containsMouse ? 0.1 : 0)
+					Icon { x: 11; anchors.verticalCenter: parent.verticalCenter; name: modelData[0]; size: 15 }
+					Text { x: 36; anchors.verticalCenter: parent.verticalCenter; text: modelData[1]; color: Theme.text; font.pixelSize: 13 }
+					MouseArea {
+						id: act
+						anchors.fill: parent
+						hoverEnabled: true
+						cursorShape: Qt.PointingHandCursor
+						onClicked: {
+							const f = folderMenu.folder, what = modelData[0];
+							folderMenu.hide();
+							if (what === "window") root.newWindow(f);
+							else if (what === "copy") root.copyPath(f);
+							else if (what === "folder") root.copyFiles([f]);
+							else root.pasteInto(f);
+						}
+					}
+				}
+			}
+		}
+		onClosed: root.forceActiveFocus()
+	}
+	function folderAsk(folder: string, from: Item): void { folderMenu.folder = folder; folderMenu.show(from); }
 	// "Open with": the apps that open this kind of file, the usual one first
 	FilesPopup {
 		id: withMenu

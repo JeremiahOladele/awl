@@ -17,6 +17,7 @@ import collections
 from queue import Empty, Queue
 import ctypes
 import ctypes.util
+import errno
 import fcntl
 import hashlib
 import json
@@ -24,6 +25,7 @@ import os
 import re
 import secrets
 import select
+import shutil
 import sqlite3
 import struct
 import subprocess
@@ -31,6 +33,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import zipfile
 
 HOME = os.path.expanduser("~")
@@ -103,7 +106,7 @@ SENSITIVITY = [
     {"name": "Everything", "look": 0.028, "passes": 3, "conf": 25, "near": 0.72, "about": "Whatever looks like a word. Finds the most, and the most wrong matches."},
 ]
 DEFAULTS = {"reading": 2, "see": True, "level": 1, "plugged": True, "fullscreen": True, "paused": False, "text": True, "ocr": True, "suggest": True,
-            "folderTags": True, "driveTags": True, "folders": None, "fadeDays": 60, "binDays": 30, "showDots": False,
+            "folderTags": True, "driveTags": True, "folders": None, "fadeDays": 60, "binDays": 30, "spaceSkip": [], "showDots": False,
             "smartNames": False, "migration": False}
 MIGRATION_LEVEL = 3  # each reader in migration mode: no pause between files, below normal priority so the desktop stays smooth
 LIVE_T = "f.binned is null and present(f.path) and f.hidden=0"  # not in the recycle bin, nor on a drive that's unplugged, nor hidden
@@ -2055,7 +2058,6 @@ def to_bin(db, fid):
         os.rename(r["path"], dest)
     except OSError:
         try:
-            import shutil
             shutil.move(r["path"], dest)
         except OSError:
             db.execute("update files set binned=null, origin=null, path=? where id=?", (r["path"], fid))
@@ -2360,6 +2362,18 @@ def descendants(db, tag):
     return ids
 
 
+def tag_named(db, name):
+    """The tag called this, any case, "image" for "Images" too: (sql, args, its name) for a search."""
+    low = name.lower()
+    names = [low, low + "s", low[:-1] if low.endswith("s") and len(low) > 3 else low]
+    for n in dict.fromkeys(names):
+        found = db.execute("select id, name from tags where lower(name)=? order by parent is not null, id", (n,)).fetchall()
+        if found:
+            ids = set().union(*(descendants(db, r["id"]) for r in found))
+            return f"f.id in (select file from file_tags where tag in ({','.join('?' * len(ids))}))", list(ids), found[0]["name"]
+    return None
+
+
 def list_files(db, req):
     view0 = req.get("view") or ""
     drives(db)
@@ -2407,8 +2421,8 @@ def list_files(db, req):
         args += exts
     query = (req.get("query") or "").strip()
     snippets = {}
-    said = phrase.understand(query) if query and req.get("phrases", True) else None
-    if said and said["chips"]:  # "pdf from last week": the parts understood are filters
+    said = phrase.understand_all(query, lambda name: tag_named(db, name)) if query and req.get("phrases", True) else None
+    if said and (said["chips"] or phrase.parts(query) is not None):  # "pdf from last week": the parts understood are filters
         for sql, a in said["where"]:
             where.append(sql)
             args += a
@@ -2528,9 +2542,13 @@ MB_ = 1 << 20
 def space(db):
     """Where space can be won back: copies of one file, pictures that look the same, big files never
     opened, old downloads never opened, and the recycle bin."""
-    import shutil
     disk = shutil.disk_usage(HOME)
-    out = {"free": disk.free, "total": disk.total}
+    # Folders left alone (Minecraft instances that each need their own copy of a mod): nothing in them
+    # is suggested, and a file in one is no copy of a file elsewhere
+    alone = [f.rstrip("/") + "/" for f in setting(db, "spaceSkip") or []]
+    # (plain SQL: a Python call for each of a million files takes long)
+    LIVE = globals()["LIVE"] + "".join(" and substr(f.path, 1, %d) <> '%s'" % (len(a), a.replace("'", "''")) for a in alone)
+    out = {"free": disk.free, "total": disk.total, "skip": [{"path": f.rstrip("/"), "short": tilde(f.rstrip("/"))} for f in alone]}
     tagmap = lambda ids: tags_of(db, ids)
 
     # Copies: same size, then same fingerprint. Keep the one used most (or the oldest), suggest the rest.
@@ -2561,6 +2579,9 @@ def space(db):
         import numpy as np
         vecs = look_vectors(db)
         ids = list(vecs)
+        if alone:
+            still = {r[0] for r in db.execute(f"select id from files f where {LIVE}")}
+            ids = [i for i in ids if i in still]
         if 1 < len(ids) <= 20000:
             m = np.stack([vecs[i] for i in ids])
             seen = set()
@@ -2673,8 +2694,140 @@ def links_of(db, fid):
     return out
 
 
+# ---------------------------------------------------------------------------------- copy and paste
+
+CUT = os.path.join(RUNTIME, "awl-files-cut")  # the files cut (Ctrl+X): the clipboard only says which, not that they should move
+
+
+def free_name(folder, name, whole=False):
+    """Where a file goes in a folder: a name already there gets " (2)" (before its ending; `whole`:
+    a folder's name, which has none)."""
+    new, n = os.path.join(folder, name), 2
+    stem, ext = (name, "") if whole else os.path.splitext(name)
+    while os.path.lexists(new):
+        new, n = os.path.join(folder, f"{stem} ({n}){ext}"), n + 1
+    return new
+
+
+def clip_set(paths, cut):
+    """Puts files on the clipboard, for any app to paste. Cut: Files Plus moves them when it pastes."""
+    uris = "\r\n".join("file://" + urllib.parse.quote(p) for p in paths) + "\r\n"
+    # wl-copy stays running to hand them out: nothing of it may hold on to our pipes
+    if subprocess.run(["wl-copy", "-t", "text/uri-list"], input=uris.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode:
+        return {"error": "The clipboard isn't there."}
+    os.makedirs(RUNTIME, exist_ok=True)
+    if cut:
+        with open(CUT, "w") as f:
+            f.write(uris)
+    elif os.path.exists(CUT):
+        os.remove(CUT)
+    return {"ok": True, "count": len(paths)}
+
+
+def clip_get():
+    """The files on the clipboard, from Files Plus or any other app, and whether they were cut."""
+    def take(kind):
+        return subprocess.run(["wl-paste", "-n", "-t", kind], capture_output=True, timeout=5).stdout.decode(errors="replace")
+    kinds = subprocess.run(["wl-paste", "-l"], capture_output=True, text=True, timeout=5).stdout.split("\n")
+    cut = False
+    if "text/uri-list" in kinds:
+        text = take("text/uri-list")
+        try:
+            with open(CUT, newline="") as f:
+                cut = f.read().split() == text.split()
+        except OSError:
+            pass
+        if "application/x-kde-cutselection" in kinds:  # Dolphin
+            cut = cut or take("application/x-kde-cutselection").strip() == "1"
+    else:
+        text = ""
+    if "x-special/gnome-copied-files" in kinds:  # Nautilus and others like it
+        gnome = take("x-special/gnome-copied-files").split("\n")
+        cut = cut or gnome[0].strip() == "cut"
+        text = text or "\n".join(gnome[1:])
+    paths = []
+    for line in text.splitlines():
+        url = urllib.parse.urlparse(line.strip())
+        if url.scheme == "file" and url.netloc in ("", "localhost"):
+            path = os.path.normpath(urllib.parse.unquote(url.path))
+            if path not in paths:
+                paths.append(path)
+    return paths, cut
+
+
+def copy_one(old, new):
+    """A file or a whole folder copied; one that didn't get all the way isn't left behind."""
+    try:
+        if os.path.isdir(old) and not os.path.islink(old):
+            shutil.copytree(old, new, symlinks=True)
+        else:
+            shutil.copy2(old, new, follow_symlinks=False)
+    except (OSError, shutil.Error):
+        if os.path.isdir(new) and not os.path.islink(new):
+            shutil.rmtree(new, ignore_errors=True)
+        elif os.path.lexists(new):
+            os.remove(new)
+        raise
+
+
+def why_not(e):
+    if isinstance(e, shutil.Error) and e.args and isinstance(e.args[0], list) and e.args[0]:
+        return str(e.args[0][0][2])
+    return getattr(e, "strerror", None) or str(e)
+
+
+def paste(db, folder):
+    """Ctrl+V: the clipboard's files copied into folder, or moved there when they were cut."""
+    folder = os.path.abspath(os.path.expanduser(folder or ""))
+    if not os.path.isdir(folder):
+        return {"error": "That folder isn't there."}
+    paths, cut = clip_get()
+    if not paths:
+        return {"error": "No files on the clipboard: copy some first."}
+    done, moved, skipped, problems = [], [], 0, []
+    for old in paths:
+        name = os.path.basename(old)
+        if not name or not os.path.lexists(old):
+            problems.append(f"{name or old}: it isn't there any more")
+            continue
+        if os.path.isdir(old) and not os.path.islink(old) and (folder + "/").startswith(old + "/"):
+            problems.append(f"{name}: a folder can't go inside itself")
+            continue
+        if cut and os.path.dirname(old) == folder:
+            skipped += 1
+            continue
+        new = free_name(folder, name, os.path.isdir(old))
+        try:
+            if not cut:
+                copy_one(old, new)
+            else:
+                try:
+                    os.rename(old, new)
+                except OSError as e:
+                    if e.errno != errno.EXDEV:
+                        raise
+                    copy_one(old, new)  # another drive: the old one goes only once all of it is there
+                    if os.path.isdir(old) and not os.path.islink(old):
+                        shutil.rmtree(old)
+                    else:
+                        os.remove(old)
+                moved += move(db, old, new)  # keeps tags, links and prominence
+        except (OSError, shutil.Error) as e:
+            problems.append(f"{name}: {why_not(e)}")
+            continue
+        done.append(new)
+    if moved:
+        apply_rules(db, moved)
+    if cut and done and not problems:  # moved: pasting again would find nothing
+        subprocess.run(["wl-copy", "--clear"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        if os.path.exists(CUT):
+            os.remove(CUT)
+    return {"ok": not problems, "count": len(done), "paths": done, "cut": cut, "skipped": skipped, "folder": tilde(folder),
+            "error": "Couldn't paste " + ", ".join(problems) if problems else ""}
+
+
 # What changes the tags of files: after these, the tags kept on drives are written again
-TAG_CHANGES = {"tag-save", "tag-delete", "tag-file", "suggestion", "rename", "move", "bin", "recover", "forget-for-good"}
+TAG_CHANGES = {"tag-save", "tag-delete", "tag-file", "suggestion", "rename", "move", "paste", "bin", "recover", "forget-for-good"}
 
 
 ENGINE_COUNTS = None  # (when, counts) for the engine page (answer_one, "engine")
@@ -2921,9 +3074,12 @@ def answer_one(db, req):
         move(db, r["path"], new)
         apply_rules(db, [req["file"]])
         return {"ok": True, "path": new}
+    if cmd == "clip":  # Ctrl+C and Ctrl+X
+        return clip_set(req.get("paths") or [], bool(req.get("cut")))
+    if cmd == "paste":
+        return paste(db, req.get("folder"))
     if cmd == "move":
         # into another folder, keeping tags, links and prominence; a name already there gets " (2)"
-        import shutil
         folder = os.path.abspath(os.path.expanduser(req.get("folder") or ""))
         if not os.path.isdir(folder):
             return {"error": "That folder isn't there."}
@@ -2938,10 +3094,7 @@ def answer_one(db, req):
                 skipped += 1
                 continue
             name = os.path.basename(old)
-            new, n = os.path.join(folder, name), 2
-            while os.path.lexists(new):
-                stem, ext = os.path.splitext(name)
-                new, n = os.path.join(folder, f"{stem} ({n}){ext}"), n + 1
+            new = free_name(folder, name)
             try:
                 shutil.move(old, new)  # another drive: copied, then the old one removed
             except OSError as e:
@@ -2986,6 +3139,17 @@ def answer_one(db, req):
             bad = [p for p in value if not os.path.isdir(p)]
             if bad:
                 return {"error": f"There is no folder {tilde(bad[0])}."}
+        if key == "spaceSkip":  # typed, pasted or picked: "~/x", "file:///x" and quotes around it all do
+            paths = []
+            for p in value:
+                p = p.strip().strip("'\"")
+                p = urllib.parse.unquote(urllib.parse.urlparse(p).path) if p.startswith("file://") else p
+                p = os.path.normpath(os.path.expanduser(p)) if p else ""
+                if not os.path.isabs(p) or not os.path.isdir(p) and p not in (setting(db, key) or []):
+                    return {"error": f"There is no folder {tilde(p) or 'like that'}."}
+                if p not in paths:
+                    paths.append(p)
+            value = paths
         set_setting(db, key, value)
         if key == "reading":
             db.execute("update files set state=0 where kind='image' and binned is null")
@@ -3186,7 +3350,8 @@ def app():
     # all of them. Everything else goes one at a time, in the order asked, on the main lane.
     # The tag list is also kept for up to 10 s, unless a tag was changed here since (tags_made).
     # "Free up space" compares files and pictures, which can take a while: a lane of its own.
-    OWN_LANE = ("tags", "engine", "space")
+    # Pasting can copy big files, and each one asked for is done.
+    OWN_LANE = ("tags", "engine", "space", "paste")
     JUST_READS = {"list", "file", "links", "link-state", "space", "apps", "rule-preview", "rules", "at", "open", "open-with", "open-app"}
     # On the main lane, the same one of these asked again before the first was answered (the window
     # asks for its list and the picked file again on every change in the background, every 2 s while
@@ -3245,7 +3410,7 @@ def app():
                     held = rest
             else:
                 batch = [work.get()]
-                while True:
+                while name != "paste":
                     try:
                         batch.append(work.get_nowait())
                     except Empty:
@@ -3261,7 +3426,7 @@ def app():
                     out = {"error": str(e)}
                 if name == "tags" and "error" not in out:
                     kept[name] = (time.monotonic(), made, out)
-            if name == "main" and batch[0].get("cmd") not in JUST_READS:  # it may have changed tags
+            if name in ("main", "paste") and batch[0].get("cmd") not in JUST_READS:  # it may have changed tags
                 tags_made[0] += 1
             for req in batch:
                 one = dict(out)
@@ -3285,7 +3450,7 @@ def app():
 
 CLI_HELP = """files-plus: lets any app use the tags, links and recycle bin of Files Plus.
 
-  files-plus open [FILE]                   show Files Plus (with FILE in its viewer; a folder: its files)
+  files-plus open [FILE]                   a new Files Plus window (with FILE in its viewer; a folder: its files)
   files-plus show FILE                     show FILE among the files of its folder ("show in folder")
   files-plus tag FILE... -t TAG [-t TAG]   give files tags; a tag that doesn't exist is made
                                            ("Games/Saves" is Saves inside Games)
@@ -3392,25 +3557,14 @@ def cli(argv):
 
 
 def open_in_app(path, how="open"):
-    """Shows Files Plus: the file at path in its viewer ("open"), or among the files of its folder
-    ("show"); a folder shows its files. Uses the open window if there is one."""
+    """Opens Files Plus in a window of its own: with the file at path in its viewer ("open"), or among
+    the files of its folder ("show"); a folder shows its files."""
     qml = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "FilesApp.qml")
     if path.startswith("file://"):
-        import urllib.parse
         path = urllib.parse.unquote(urllib.parse.urlparse(path).path)
     path = os.path.abspath(os.path.expanduser(path)) if path else ""
     if path and os.path.isdir(path):
         how = "folder"
-    told = subprocess.run(["qs", "-p", qml, "ipc", "call", "files", {"open": "view", "show": "reveal", "folder": "folder"}[how], path],
-                          capture_output=True, timeout=10)
-    if told.returncode == 0:
-        try:  # bring its window forward
-            for c in json.loads(subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True, timeout=5).stdout):
-                if c.get("class") == "awl-files":
-                    subprocess.run(["hyprctl", "dispatch", f'hl.dsp.focus({{ window = "address:{c["address"]}" }})'], capture_output=True, timeout=5)
-        except Exception:
-            pass
-        return 0
     subprocess.Popen(["qs", "-p", qml], env=dict(os.environ, AWL_FILES_OPEN=path, AWL_FILES_HOW=how,
                      # its sound under its own name: as quickshell, awl's mixer would hide it
                      PIPEWIRE_PROPS='{ application.name = "Files Plus" node.name = "awl-files" application.icon-name = "awl-files" }'), stdin=subprocess.DEVNULL,

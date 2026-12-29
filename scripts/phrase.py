@@ -31,7 +31,7 @@ EXT_WORDS = [  # (pattern, endings, chip)
     (r"gifs", "gif", "GIFs"),
 ]
 PLAIN_EXTS = ("png jpg jpeg gif webp svg heic avif mp3 flac wav ogg opus m4a mp4 mkv mov webm avi pdf docx xlsx pptx odt ods odp "
-              "csv zip rar 7z tar iso exe msi deb rpm appimage flatpak epub json yaml toml py js ts html css qml md txt").split()
+              "csv zip rar 7z tar iso jar exe msi deb rpm appimage flatpak epub json yaml toml py js ts html css qml md txt").split()
 MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_name) if m}
 MONTHS.update({m.lower(): i for i, m in enumerate(calendar.month_abbr) if m and m.lower() not in ("may", "mar", "jun", "jan")})
 UNITS = {"b": 1, "kb": 1 << 10, "k": 1 << 10, "mb": MB, "m": MB, "gb": 1 << 30, "g": 1 << 30, "tb": 1 << 40}
@@ -45,7 +45,43 @@ def _day(d):
     return dt.datetime.combine(d, dt.time()).timestamp()
 
 
-def understand(text, now=None):
+def parts(text):
+    """A search with commas ("images, png, clouds"), cut at them: [(part, where it starts)]. A comma
+    in "quotes" doesn't count. None when there is no comma to cut at."""
+    q = text.strip()
+    if "," not in q or (len(q) >= 2 and q[0] == q[-1] == '"' and '"' not in q[1:-1]):
+        return None
+    cut = [m for m in re.finditer(r'(?:"[^"]*"|[^,])+', text)]
+    if len(cut) == 1 and cut[0].group(0) == text:
+        return None
+    return [(m.group(0).strip(), m.start() + len(m.group(0)) - len(m.group(0).lstrip())) for m in cut if m.group(0).strip()]
+
+
+def understand_all(text, tag_of, now=None):
+    """understand(), for each part between commas: a file has to fit every one. A part that is a tag's
+    name is that tag; tag_of(name) gives (sql, args, label) for it, or None."""
+    cut = parts(text)
+    if cut is None:
+        return understand(text, now)
+    out = {"rest": "", "where": [], "chips": [], "sort": None, "kind": None}
+    rest = []
+    for part, at in cut:
+        name = re.sub(r"^(?:#|tag:\s*|(?:with\s+)?(?:the\s+)?tag\s+)|\s+tag$", "", part, flags=re.I).strip()
+        tag = tag_of(re.sub(r"^the\s+", "", name, flags=re.I)) if name and part[0] != '"' else None
+        if tag:
+            out["where"].append(tag[:2])
+            out["chips"].append({"label": tag[2], "at": at, "to": at + len(part)})
+            continue
+        u = understand(part, now, alone=False)
+        out["where"] += u["where"]
+        out["chips"] += [dict(c, at=c["at"] + at, to=c["to"] + at) for c in u["chips"]]
+        out["sort"], out["kind"] = out["sort"] or u["sort"], out["kind"] or u["kind"]
+        rest.append(u["rest"])
+    out["rest"] = " ".join(r for r in rest if r)
+    return out
+
+
+def understand(text, now=None, alone=True):
     out = {"rest": text, "where": [], "chips": [], "sort": None, "kind": None}
     q = text.strip()
     if len(q) >= 2 and q[0] == q[-1] == '"':
@@ -129,7 +165,7 @@ def understand(text, now=None):
             chip(m, label, f"f.ext in ({','.join('?' * len(e))})", e)
     for m in grab(r"\.?(?P<e>" + "|".join(PLAIN_EXTS) + r")s?(?:\s+files?)?"):
         # a lone ending as the only word is more likely a name ("py") than a filter: only with other words
-        if low.strip(" .") in (m["e"], m["e"] + "s") and m["e"] not in ("pdf", "png", "jpg", "mp3", "mp4", "zip"):
+        if alone and low.strip(" .") in (m["e"], m["e"] + "s") and m["e"] not in ("pdf", "png", "jpg", "mp3", "mp4", "zip"):
             continue
         chip(m, m["e"].upper() + " files", "f.ext = ?", (m["e"] if m["e"] != "jpg" else "jpg",))
         if m["e"] in ("jpg", "jpeg"):

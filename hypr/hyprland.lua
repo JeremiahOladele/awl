@@ -93,7 +93,9 @@ hl.on("hyprland.start", function ()
     -- hyprbars (installed with hyprpm): title bars for apps that don't draw their own. Loaded after
     -- the config was read, so it is read again to set the bars up (see "Title bars" below).
     hl.exec_cmd("hyprpm reload -n && hyprctl reload")
-    hl.exec_cmd("python3 " .. awl("scripts/files.py") .. " watch") -- Files Plus: keeps its list and prominence up to date
+    -- Downloads, Documents, Pictures... made on the first login (nothing else does in Hyprland). Then
+    -- Files Plus, which reads them: keeps its list and prominence up to date
+    hl.exec_cmd("xdg-user-dirs-update; python3 " .. awl("scripts/files.py") .. " watch")
 end)
 
 
@@ -1211,6 +1213,41 @@ local function soloTerminal(window)
         end
     end
 end
+-- Files Plus opened from a Files Plus window in front: both free, to copy from one to the other and
+-- to move and resize on their own. Over a full screen one they start side by side; next to a free one,
+-- a little down and to the right of it.
+local lastActive, beforeLast -- the window in front, and the one before it
+hl.on("window.active", function (window)
+    if window and window.address ~= lastActive then lastActive, beforeLast = window.address, lastActive end
+end)
+local function besideFiles(window)
+    if window.class ~= "awl-files" then return false end
+    local address = lastActive == window.address and beforeLast or lastActive
+    local other = address and hl.get_window("address:" .. address)
+    if not other or other.address == window.address or other.class ~= "awl-files" or isMinimized(other) then return false end
+    if not other.workspace or not window.workspace or other.workspace.id ~= window.workspace.id then return false end
+    if modes[address] == "full" then
+        local area = innerArea(other)
+        if not area then return false end
+        local places = splitPlaces(2, area)
+        setFree(other)
+        putAt(other, places[1])
+        freePlaces[window.address] = places[2]
+    elseif modes[address] == "free" then
+        local place, area = placeOf(other), innerArea(other)
+        if not place or not area then return false end
+        -- down and to the right of it; where the screen ends there, to the left, and a bit lower
+        local x = place.x + 44
+        if x + place.w > area.x + area.w then x = math.max(area.x, place.x - 44) end
+        local y = math.min(place.y + 44, area.y + area.h - 200)
+        freePlaces[window.address] = { x = x, y = y, w = place.w, h = math.min(place.h, area.y + area.h - y) }
+    else
+        return false -- in focus mode or a split: the new one opens like any app
+    end
+    setFree(window)
+    hl.dispatch(hl.dsp.focus({ window = "address:" .. window.address }))
+    return true
+end
 hl.on("window.open", function (window)
     if not window then return end
     if window.class == "awl-terminal" then soloTerminal(window) end
@@ -1234,6 +1271,7 @@ hl.on("window.open", function (window)
         hl.timer(function () -- once Hyprland has placed it
             local w = hl.get_window(selector)
             if not (w and w.fullscreen ~= 2 and main(w)) then return end
+            if besideFiles(w) then return end
             -- Over an app that is in full screen too: it takes the full screen (only one window can
             -- have it); that one keeps its "full" mode and gets it back when it's switched to
             -- (window.active below)

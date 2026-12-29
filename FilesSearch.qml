@@ -13,8 +13,10 @@ Rectangle {
 	color: FilesLook.surface
 	border { width: 1; color: Qt.alpha(input.activeFocus ? Theme.slider : Theme.text, input.activeFocus ? 0.9 : 0.12) }
 
+	// With commas, each part narrows the list down further; the last one is being typed
+	readonly property string lastPart: input.text.slice(input.text.lastIndexOf(",") + 1)
 	readonly property var offered: { // tags that fit what is typed
-		const want = input.text.trim().toLowerCase().replace(/^#/, "");
+		const want = lastPart.trim().toLowerCase().replace(/^#/, "");
 		const taken = app.filters.map(f => f.id);
 		const all = app.tagsInOrder.filter(t => !taken.includes(t.id));
 		if (picking.visible && !want) return all.slice(0, 40);
@@ -23,7 +25,7 @@ Rectangle {
 	}
 	function take(tag: var): void {
 		app.filters = app.filters.concat([{ id: tag.id, name: tag.name, color: tag.color }]);
-		input.text = "";
+		input.text = input.text.slice(0, input.text.length - lastPart.length).replace(/[,\s]+$/, "");
 		picking.hide();
 	}
 
@@ -55,7 +57,7 @@ Rectangle {
 		selectionColor: Qt.alpha(Theme.slider, 0.6)
 		Text {
 			visible: !input.text
-			text: root.app.filters.length ? "Search inside these tags" : "Search names, words inside files, words in pictures, or a tag"
+			text: root.app.filters.length ? "Search inside these tags" : "Search names, words in files and pictures, or tags: images, png, today"
 			color: Theme.textDim
 			font: input.font
 			elide: Text.ElideRight
@@ -68,7 +70,7 @@ Rectangle {
 			} else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.ShiftModifier)) {
 				root.app.binToo = !root.app.binToo; // Shift+Enter: the recycle bin too
 				event.accepted = true;
-			} else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && input.text.startsWith("#") && root.offered.length) {
+			} else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && root.lastPart.trim().startsWith("#") && root.offered.length) {
 				root.take(root.offered[0]);
 				event.accepted = true;
 			} else if (event.key === Qt.Key_Down && root.offered.length && !picking.visible) {
@@ -79,7 +81,7 @@ Rectangle {
 				event.accepted = true;
 			}
 		}
-		onTextChanged: if (root.offered.length && activeFocus && text.trim()) offerTimer.restart()
+		onTextChanged: if (root.offered.length && activeFocus && root.lastPart.trim()) offerTimer.restart()
 	}
 	Timer { id: offerTimer; interval: 120; onTriggered: if (root.offered.length) { picking.show(root); input.forceActiveFocus(); } }
 	Rectangle {

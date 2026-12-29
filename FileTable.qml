@@ -184,9 +184,10 @@ Item {
 	// Showing one folder's files ("show in folder"); the file picker says it its own way
 	readonly property bool inFolder: app.view.startsWith("folder:") && (app.folderHeading ?? true)
 	// Name takes what is left; on a narrow window the tags column shrinks and "Opened" goes.
+	// Narrower still, prominence goes, then the tags.
 	readonly property bool roomy: list.width > 820
-	readonly property var columns: [0, roomy ? 230 : 160, 120, roomy ? 96 : 0, 70]
-	readonly property real nameWidth: Math.max(140, list.width - 32 - 12 * (roomy ? 4 : 3) - columns.reduce((a, b) => a + b))
+	readonly property var columns: [0, roomy ? 230 : list.width > 420 ? 160 : 0, list.width > 600 ? 120 : 0, roomy ? 96 : 0, 70]
+	readonly property real nameWidth: Math.max(140, list.width - 32 - 12 * columns.filter(c => c > 0).length - columns.reduce((a, b) => a + b))
 
 	// What the search found, and how to narrow it
 	Item {
@@ -234,7 +235,7 @@ Item {
 			text: { // the words still searched for, after what was understood
 				const q = root.app.query; let out = "", at = 0;
 				for (const c of (root.app.chips ?? [])) { out += q.slice(at, c.at); at = c.to; }
-				out = (out + q.slice(at)).split(/\s+/).filter(w => w && !["of", "from", "in", "on", "with", "the", "my", "a", "an", "all", "files", "file", "that", "and", "to", "for", "by", "show", "me", "find"].includes(w.toLowerCase())).join(" ");
+				out = (out + q.slice(at)).split(/[\s,]+/).filter(w => w && !["of", "from", "in", "on", "with", "the", "my", "a", "an", "all", "files", "file", "that", "and", "to", "for", "by", "show", "me", "find"].includes(w.toLowerCase())).join(" ");
 				return out ? `+ “${out}”` : "";
 			}
 			color: Theme.text
@@ -321,46 +322,87 @@ Item {
 		for (const r of rest) { at += "/" + r; out.push({ name: r, path: at }); }
 		return out;
 	}
+	// A click goes into a folder; with Ctrl or the middle button in a new window; the right button asks
+	function folderClick(path: string, from: Item, mouse: var): void {
+		if (!full) { if (mouse.button === Qt.LeftButton) app.show("folder:" + path); return; } // the file picker
+		if (mouse.button === Qt.RightButton) app.folderAsk(path, from);
+		else if (mouse.button === Qt.MiddleButton || mouse.modifiers & Qt.ControlModifier) app.newWindow(path);
+		else app.show("folder:" + path);
+	}
 	Item {
 		id: strip
 		anchors.top: heading.bottom
 		width: parent.width
 		height: visible ? (root.app.subfolders?.length ? 82 : 40) : 0
 		visible: root.inFolder && root.crumbs.length > 0 && !root.searching
-		Row {
-			id: crumbRow
+		Item { // too long for the window: its end shows, where the folder itself is
+			id: crumbBox
 			x: 20
+			width: (pathButton.visible ? pathButton.x : dotsButton.x) - x - 8
 			height: 30
-			spacing: 2
-			Repeater {
-				model: root.crumbs
-				Row {
-					required property var modelData
-					required property int index
-					spacing: 2
-					Text { visible: index > 0; anchors.verticalCenter: parent.verticalCenter; text: "›"; color: Theme.textDim; font.pixelSize: 14 }
-					Rectangle {
-						width: crumbLabel.width + (modelData.drive ? 38 : 16)
-						height: 28
-						radius: 9
-						color: Qt.alpha(Theme.text, crumbHit.containsMouse && index < root.crumbs.length - 1 ? 0.1 : 0)
-						Icon { visible: modelData.drive === true; x: 8; anchors.verticalCenter: parent.verticalCenter; name: "disk"; size: 15 }
-						Text {
-							id: crumbLabel
-							x: modelData.drive ? 30 : 8
-							anchors.verticalCenter: parent.verticalCenter
-							text: modelData.name
-							color: index === root.crumbs.length - 1 ? Theme.text : Theme.textDim
-							font { pixelSize: 13; weight: index === root.crumbs.length - 1 ? Font.DemiBold : Font.Normal }
+			clip: true
+			Row {
+				id: crumbRow
+				x: Math.min(0, crumbBox.width - width)
+				height: 30
+				spacing: 2
+				Repeater {
+					model: root.crumbs
+					Row {
+						required property var modelData
+						required property int index
+						spacing: 2
+						Text { visible: index > 0; anchors.verticalCenter: parent.verticalCenter; text: "›"; color: Theme.textDim; font.pixelSize: 14 }
+						Rectangle {
+							width: crumbLabel.width + (modelData.drive ? 38 : 16)
+							height: 28
+							radius: 9
+							color: Qt.alpha(Theme.text, crumbHit.containsMouse && index < root.crumbs.length - 1 ? 0.1 : 0)
+							Icon { visible: modelData.drive === true; x: 8; anchors.verticalCenter: parent.verticalCenter; name: "disk"; size: 15 }
+							Text {
+								id: crumbLabel
+								x: modelData.drive ? 30 : 8
+								anchors.verticalCenter: parent.verticalCenter
+								text: modelData.name
+								color: index === root.crumbs.length - 1 ? Theme.text : Theme.textDim
+								font { pixelSize: 13; weight: index === root.crumbs.length - 1 ? Font.DemiBold : Font.Normal }
+							}
+							MouseArea {
+								id: crumbHit
+								anchors.fill: parent
+								hoverEnabled: true
+								cursorShape: Qt.PointingHandCursor
+								acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+								onClicked: m => root.folderClick(modelData.path, parent, m)
+							}
 						}
-						MouseArea { id: crumbHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.app.show("folder:" + modelData.path) }
 					}
 				}
 			}
 		}
+		// The path of the folder shown, to paste anywhere (Ctrl+Shift+C copies the paths of the files chosen)
+		Rectangle {
+			id: pathButton
+			visible: root.full
+			anchors { right: dotsButton.left; rightMargin: 6; verticalCenter: crumbBox.verticalCenter }
+			width: pathRow.width + 20
+			height: 28
+			radius: 9
+			color: Qt.alpha(Theme.text, pathHit.containsMouse ? 0.14 : 0.08)
+			Row {
+				id: pathRow
+				anchors.centerIn: parent
+				spacing: 6
+				Icon { name: "copy"; size: 14; anchors.verticalCenter: parent.verticalCenter }
+				Text { visible: strip.width > 460; text: "Copy path"; color: Theme.text; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+			}
+			MouseArea { id: pathHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.app.copyPath(root.here) }
+			Tip { visible: pathHit.containsMouse; text: root.here }
+		}
 		// dot files and folders (.minecraft, .config, .bashrc): shown here only when this is on
 		Rectangle {
-			anchors { right: parent.right; rightMargin: 16; verticalCenter: crumbRow.verticalCenter }
+			id: dotsButton
+			anchors { right: parent.right; rightMargin: 16; verticalCenter: crumbBox.verticalCenter }
 			width: dotsRow.width + 20
 			height: 28
 			radius: 9
@@ -370,13 +412,13 @@ Item {
 				anchors.centerIn: parent
 				spacing: 6
 				Icon { name: root.app.dots ? "eye" : "eye-off"; size: 14; color: root.app.dots ? Theme.text : Theme.textDim; anchors.verticalCenter: parent.verticalCenter }
-				Text { text: "Dot files"; color: root.app.dots ? Theme.text : Theme.textDim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+				Text { visible: strip.width > 460; text: "Dot files"; color: root.app.dots ? Theme.text : Theme.textDim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
 			}
 			MouseArea { id: dotsHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.app.setDots(!root.app.dots) }
 			Tip { visible: dotsHit.containsMouse; text: root.app.dots ? "Hide dot files and folders" : "Show dot files and folders, like .minecraft and .config" }
 		}
 		ListView {
-			anchors { left: parent.left; leftMargin: 20; right: parent.right; rightMargin: 16; top: crumbRow.bottom; topMargin: 6 }
+			anchors { left: parent.left; leftMargin: 20; right: parent.right; rightMargin: 16; top: crumbBox.bottom; topMargin: 6 }
 			height: 38
 			orientation: ListView.Horizontal
 			spacing: 8
@@ -401,7 +443,14 @@ Item {
 					font.pixelSize: 13
 				}
 				Text { id: folderCount; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } text: modelData.count || ""; color: Theme.textDim; font.pixelSize: 11 }
-				MouseArea { id: folderHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.app.show("folder:" + modelData.path) }
+				MouseArea {
+					id: folderHit
+					anchors.fill: parent
+					hoverEnabled: true
+					cursorShape: Qt.PointingHandCursor
+					acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+					onClicked: m => root.folderClick(modelData.path, parent, m)
+				}
 			}
 		}
 	}
@@ -425,8 +474,8 @@ Item {
 				MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.app.sort = parent.key }
 			}
 			Head { width: root.nameWidth; text: "Name"; key: "name" }
-			Head { width: root.columns[1]; text: "Tags"; key: "-" }
-			Head { width: root.columns[2]; text: "Prominence" + (root.app.sort === "prominence" ? "  ↓" : ""); key: "prominence" }
+			Head { visible: root.columns[1] > 0; width: root.columns[1]; text: "Tags"; key: "-" }
+			Head { visible: root.columns[2] > 0; width: root.columns[2]; text: "Prominence" + (root.app.sort === "prominence" ? "  ↓" : ""); key: "prominence" }
 			Head { visible: root.roomy; width: root.columns[3]; text: "Opened"; key: "opened" }
 			Head { width: root.columns[4]; text: "Size"; key: "size"; horizontalAlignment: Text.AlignRight }
 		}
@@ -495,6 +544,7 @@ Item {
 				}
 			}
 			Row {
+				visible: root.columns[1] > 0
 				width: root.columns[1]
 				height: 28
 				spacing: 5
@@ -505,6 +555,7 @@ Item {
 				}
 			}
 			Row {
+				visible: root.columns[2] > 0
 				width: root.columns[2]
 				height: 28
 				spacing: 8

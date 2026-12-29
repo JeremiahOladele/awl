@@ -32,6 +32,18 @@ Flickable {
 		return n;
 	}
 
+	// Folders nothing here is suggested from
+	readonly property var skip: data?.skip ?? []
+	function setSkip(paths: var, said: string): void {
+		app.backend.ask("engine-set", { key: "spaceSkip", value: paths }, m => {
+			if (m.error) { root.app.say(m.error); return; }
+			skipPath.text = "";
+			root.app.say(said);
+			root.look();
+		});
+	}
+	function leaveAlone(path: string): void { if (path.trim()) setSkip(skip.map(f => f.path).concat([path]), "Nothing in that folder will be suggested"); }
+
 	component Card: Rectangle {
 		default property alias content: inner.data
 		property string title
@@ -116,6 +128,36 @@ Flickable {
 				}
 			}
 			PillButton { height: 32; text: "Look again"; icon: "history"; onClicked: root.look() }
+		}
+
+		Card {
+			title: "Folders to leave alone"
+			about: "Nothing in these folders, or in the folders inside them, is suggested here. Good for game mods, where each instance needs its own copy."
+			Repeater {
+				model: root.skip
+				Rectangle {
+					required property var modelData
+					width: parent.width
+					height: 38
+					radius: 10
+					color: FilesLook.raised
+					Icon { x: 12; anchors.verticalCenter: parent.verticalCenter; name: "folder"; size: 16; color: "#ffd58a" }
+					Text { x: 38; width: parent.width - 130; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideMiddle; text: modelData.short; color: Theme.text; font.pixelSize: 13 }
+					PillButton {
+						anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
+						height: 26
+						text: "Remove"
+						onClicked: root.setSkip(root.skip.map(f => f.path).filter(p => p !== modelData.path), "Its files can be suggested again")
+					}
+				}
+			}
+			Row {
+				width: parent.width
+				spacing: 8
+				Field { id: skipPath; width: parent.width - addSkip.width - browseSkip.width - 16; height: 36; hint: "Paste a folder's path"; icon: "folder"; onAccepted: root.leaveAlone(text) }
+				PillButton { id: addSkip; height: 36; text: "Add"; strong: true; enabled: skipPath.text.trim() !== ""; onClicked: root.leaveAlone(skipPath.text) }
+				PillButton { id: browseSkip; height: 36; text: "Browse…"; onClicked: root.app.pickFolder("Which folder should be left alone?", "Leave it alone", "", f => root.leaveAlone(f)) }
+			}
 		}
 
 		Card {
