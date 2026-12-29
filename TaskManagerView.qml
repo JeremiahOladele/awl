@@ -4,7 +4,8 @@ import Quickshell.Widgets
 import QtQuick
 
 // Task Manager: what's running, as the apps people know, with how much of the processor and memory
-// each takes; switch to one, or end it. Performance shows the whole computer. scripts/tasks.py reads
+// each takes; switch to one, or end it. Performance says what each part of awl does and costs, and
+// switches it off (PartsReport.qml). scripts/tasks.py reads
 // the programs and ends them; only your own programs can be ended, and never the desktop itself.
 AwlWindow {
 	id: root
@@ -83,7 +84,7 @@ AwlWindow {
 	readonly property bool seen: root.Window.window ? root.Window.window.visible && root.Window.window.active || hover.hovered : true
 	HoverHandler { id: hover }
 	onSeenChanged: tell({ k: seen ? "watch" : "rest" })
-	Component.onCompleted: Stats.watching = Qt.binding(() => root.page === 1)
+	onPageChanged: tell({ k: "report", on: page === 1 })
 
 	// ---- the top: tabs, and the whole computer at a glance
 	Item {
@@ -319,10 +320,13 @@ AwlWindow {
 		}
 	}
 
-	// ---- Performance: the same as the dashboard's
-	PerformancePage {
+	// ---- Performance: what every part of awl costs, each with its switch
+	PartsReport {
 		visible: root.page === 1
 		shown: root.page === 1
-		anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; margins: 20; topMargin: 6 }
+		sample: root.sample
+		note: root.note
+		onEnd: pids => root.tell({ k: "end", pids: pids, force: false })
+		anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 20; rightMargin: 20; bottomMargin: 16; topMargin: 6 }
 	}
 }

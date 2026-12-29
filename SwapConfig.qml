@@ -10,6 +10,11 @@ Column {
 	spacing: 12
 
 	SettingCard {
+		title: "Moving wallpapers"
+		about: Settings.wallMoving ? "Wallpapers that move do. They keep the graphics chip working all the time they show." : "Held still: a picture of the wallpaper, which costs next to nothing."
+		side: Toggle { on: Settings.wallMoving; onToggled: on => Settings.set("wallMoving", on) }
+	}
+	SettingCard {
 		title: "Wallpaper change"
 		about: "How the next wallpaper comes in when you pick one."
 		side: Row {

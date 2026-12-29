@@ -17,6 +17,7 @@ PanelWindow {
 	// the wallpaper picker's box (empty while it is in)
 	property real panelEdge: screen.width
 	property rect pickerBox: Qt.rect(0, 0, 0, 0)
+	property bool away: false // a full screen app is over them, or gaming mode: nothing drawn, so nothing to redraw
 	readonly property bool wanted: Settings.desktopLyrics && Lyrics.state === "synced" && Lyrics.lines.length > 0 && Lyrics.player !== null
 	readonly property bool playing: Lyrics.player?.isPlaying ?? false
 
@@ -33,7 +34,7 @@ PanelWindow {
 	readonly property real otherHeight: metrics.height / grow + gap
 	FontMetrics { id: metrics; font { pixelSize: root.big; weight: Font.Bold } }
 
-	visible: wanted || words.opacity > 0
+	visible: (wanted || words.opacity > 0) && !away
 	color: "transparent"
 	exclusionMode: ExclusionMode.Ignore
 	WlrLayershell.layer: WlrLayer.Bottom

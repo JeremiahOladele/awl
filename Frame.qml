@@ -1,6 +1,7 @@
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Hyprland
+import Quickshell.Io
 import QtQuick
 import QtQuick.Effects
 
@@ -157,6 +158,7 @@ Scope {
 			screenName: root.screen.name
 			pixels: Math.ceil(root.screen.width * root.screen.devicePixelRatio)
 			paused: root.fullscreen || Mode.gaming
+			hidden: root.covered
 			loud: root.screen === Quickshell.screens[0]
 		}
 		MouseArea {
@@ -172,6 +174,7 @@ Scope {
 	// Where each will be once out, in the screen's own pixels.
 	DesktopLyrics {
 		screen: root.screen
+		away: root.fullscreen || Mode.gaming
 		panelEdge: root.sideOpen ? (canvas.width - Theme.sides.r - sidePanel.full) * Theme.scale : root.screen.width
 		pickerBox: root.menuOpen && menu.choosing ? Qt.rect(menu.x * Theme.scale, (canvas.height - Theme.sides.b - menu.height) * Theme.scale,
 			menu.width * Theme.scale, (menu.height + Theme.sides.b) * Theme.scale) : Qt.rect(0, 0, 0, 0)
@@ -199,6 +202,25 @@ Scope {
 		WlrLayershell.layer: WlrLayer.Overlay
 		WlrLayershell.namespace: "awl-frame"
 		WlrLayershell.keyboardFocus: root.menuBeside || dash.open && dash.wantsKeys ? WlrKeyboardFocus.OnDemand : root.menuOpen || clipBar.open || sidePanel.wantsKeys || (root.statusOpen && status.wantsKeys) || (root.pocketOpen && pocket.wantsKeys) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+		// Blurring what's behind the glass is most of what a moving screen costs: the graphics chip does
+		// it again for the whole screen each time anything moves, even with none of the glass showing.
+		// So it's asked for only while there is glass: not over a full screen app, and in gaming mode
+		// only behind a panel that's out. (hyprland.lua's "awl-glass" rule must not ask for it too.)
+		// (11: the island's place in the glass's boxes. Playing music over an app it draws its own backing.)
+		readonly property bool panelOut: glass.boxes.some((b, i) => b && !(island.solid && i === 11) && b.width > 0 && b.height > 0 && b.x < canvas.width && b.y < canvas.height && b.x + b.width > 0 && b.y + b.height > 0)
+		readonly property bool blurring: Settings.glassBlur && (panelOut || root.anyShown && !Mode.gaming)
+		// For looking into it: qs -c awl ipc call frame-eDP-1 glass
+		IpcHandler {
+			target: "frame-" + root.screen.name
+			function glass(): string {
+				return JSON.stringify({ blurring: window.blurring, fullscreen: root.fullscreen, covered: root.covered, edges: [edgeL.shown, edgeT.shown, edgeR.shown, edgeB.shown],
+					panels: ["plate", "menu", "keySheet", "controls", "dash", "opening", "clipBar", "clipPill", "status", "pocket", "sidePanel", "island"].filter((n, i) => (glass.boxes[i]?.width ?? 0) > 0), boxes: glass.boxes.length });
+			}
+		}
+		// Shrunk to nothing, not taken away: after a reload Quickshell doesn't send a missing one, and the
+		// old one would stay.
+		BackgroundEffect.blurRegion: Region { x: 0; y: 0; width: window.blurring ? window.width : 0; height: window.blurring ? window.height : 0 }
 
 		// Only the border and displays take the mouse; everything else clicks through.
 		// While a display is held, take the whole screen: a fast drag would otherwise outrun

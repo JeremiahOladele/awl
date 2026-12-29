@@ -8,7 +8,7 @@ import QtQuick
 //
 // Gaming mode: pushing the cursor against a screen edge opens nothing (games that let the cursor
 // roam would otherwise pull out menus), the rim of the glass stops watching the screen (Live becomes
-// Plain) and moving wallpapers rest. Lex is off too (Voice.qml), freeing his models' memory. Turning it off brings all of it back as it was; your settings
+// Plain), nothing is blurred behind it, and moving wallpapers and the desktop's lyrics rest. Lex is off too (Voice.qml), freeing his models' memory. Turning it off brings all of it back as it was; your settings
 // themselves are never changed.
 Singleton {
 	id: root

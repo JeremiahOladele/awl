@@ -3,12 +3,14 @@
 of the processor and memory each uses; ending them when asked.
 
   tasks.py serve     one line of JSON every 1.5 s (fewer when asked to rest); reads commands on stdin
-  tasks.py once      one sample, then exits (for checking)
+  tasks.py once      one sample, then exits (for checking); tasks.py report: with the report
 
 Commands, one JSON object a line:
   {"k": "end", "pids": [..], "force": false}   asks them to close (SIGTERM; force: SIGKILL), each
                                                 with everything it started; only your own programs
   {"k": "rest"} / {"k": "watch"}               every 5 s while out of sight / back to 1.5 s
+  {"k": "report", "on": true}                  each sample also has "report": what every part of awl
+                                                costs (Parts, for the Performance tab)
 
 A sample: {"t": "tasks", "cpu", "memory": {"used", "total"}, "cores", "groups": [...]}. A group:
 {"id", "name", "icon", "kind": "app" | "awl" | "background" | "system", "cpu" (percent of the whole
@@ -34,7 +36,7 @@ PAGE = os.sysconf("SC_PAGE_SIZE")
 CORES = os.cpu_count() or 1
 ME = os.getuid()
 SELF = os.getpid()
-AWL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AWL = os.environ.get("AWL_TASKS_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # (tests: another copy)
 
 # Where an app's family tree stops: what starts apps rather than being one
 STARTERS = {"systemd", "init", "Hyprland", "kwin_wayland", "kwin_x11", "plasmashell", "startplasma-way", "sddm-helper",
@@ -182,8 +184,113 @@ def is_awl(p):
     return AWL in text or p["comm"] in ("qs", "quickshell") or script_of(argv) in AWL_HELPERS and AWL in text
 
 
+class Graphics:
+    """How busy each program keeps the graphics chip. Linux counts it for every /dev/dri file a program
+    has open (/proc/PID/fdinfo); which files those are is looked up again every 6 seconds."""
+    def __init__(self):
+        self.files, self.due, self.before, self.at = [], 0, {}, 0
+        self.gt = next(iter(glob.glob("/sys/class/drm/card*/gt/gt0")), "")
+
+    def look(self):
+        self.due = time.monotonic() + 6
+        self.files = []
+        for d in os.listdir(PROC):
+            if not d.isdigit():
+                continue
+            try:
+                for fd in os.scandir(f"{PROC}/{d}/fd"):
+                    if os.readlink(fd.path).startswith("/dev/dri/"):
+                        self.files.append((int(d), f"{PROC}/{d}/fdinfo/{fd.name}"))
+            except OSError:
+                pass
+
+    def sample(self):
+        """({pid: {engine: percent}}, {engine: percent of them all}), since the last time"""
+        if time.monotonic() >= self.due:
+            self.look()
+        now, seen = {}, time.monotonic()
+        for pid, path in self.files:
+            text = read(path)
+            client = re.search(r"drm-client-id:\s*(\d+)", text)
+            if client and client.group(1) not in now:  # the same one can be open more than once
+                now[client.group(1)] = (pid, {e: int(ns) for e, ns in re.findall(r"drm-engine-([\w-]+):\s*(\d+) ns", text)})
+        span = (seen - self.at) * 1e9
+        out, total = {}, {}
+        for client, (pid, engines) in now.items():
+            old = self.before.get(client)
+            for e, ns in engines.items() if old and span > 0 else ():
+                share = max(0.0, (ns - old[1].get(e, ns)) / span * 100)
+                out.setdefault(pid, {})
+                out[pid][e] = out[pid].get(e, 0) + share
+                total[e] = total.get(e, 0) + share
+        self.before, self.at = now, seen
+        return out, total
+
+    def clock(self):
+        def number(name):
+            text = read(f"{self.gt}/{name}").strip() if self.gt else ""
+            return int(text) if text.isdigit() else None
+        return number("rps_act_freq_mhz"), number("rps_max_freq_mhz")
+
+
+# What each program of awl's is for: the parts of the Performance tab's report (PartsReport.qml has
+# their words and switches). A program not named here belongs to the part that started it.
+PART_SCRIPTS = {"clean-mic.py": "cleanmic", "call-echo.py": "callecho", "audiowatch.py": "duck", "lex.py": "lex",
+                "voiceprint.py": "lex", "brain.py": "lex", "files.py": "files", "search.py": "search", "clipboard.py": "clipboard",
+                "keep-shell.sh": "shell", "tasks.py": "app:Task Manager"}
+TOOLS = {"sh", "bash", "sleep", "pactl", "pw-dump", "pw-metadata", "nmcli", "bluetoothctl", "wl-paste", "hyprctl", "cava", "udevadm", "busctl", "dbus-monitor"}
+
+
+def part_of(p):
+    """The part a program is by itself, or ""."""
+    argv, comm = p["argv"], p["comm"]
+    text = " ".join(argv)
+    exe = os.path.basename(argv[0].split(" ")[0]) if argv else comm
+    if exe == "linux-wallpaperengine":
+        return "wallpaper"
+    if exe in ("Hyprland", "start-hyprland"):
+        return "hyprland"
+    if exe == "gpu-screen-recorder":
+        return "replay" if "-r" in argv else "recording"
+    if exe == "ollama":
+        return "lexbrain"
+    if exe == "systemd-inhibit" and "--who=awl" in argv:
+        return "awake" if "--why=Keep awake is on" in argv else "helpers"
+    if text.startswith(AWL + "/flare/flare"):
+        return "app:Flare"
+    script = script_of(argv)
+    if exe in ("qs", "quickshell") or comm in ("qs", "quickshell"):
+        if script in AWL_APPS:
+            return "app:" + AWL_APPS[script][0]
+        return "shell" if script == "shell.qml" or not script else "helpers"
+    if AWL in text and script:
+        return "privacy" if text.endswith("/privacy/watch.py") else PART_SCRIPTS.get(script, "helpers")
+    return ""
+
+
+def part_for(pid, procs, wins):
+    """The part a program belongs to: its own, or that of what started it; "others" or "system" if none."""
+    first = procs[pid]
+    cur, steps = pid, 0
+    while cur in procs and steps < 32:
+        p = procs[cur]
+        mine = part_of(p)
+        if mine in ("shell", "hyprland", "app:Terminal", "app:Files Plus") and cur != pid:
+            # these start your apps: only the small tools they use themselves are theirs
+            if first["comm"] in TOOLS and steps == 1 and mine != "app:Terminal":
+                return mine
+            break
+        if mine:
+            return mine
+        if cur in wins:
+            break  # a window of its own: an app
+        cur, steps = p["ppid"], steps + 1
+    return "system" if first["uid"] != ME or critical(first) else "others"
+
+
 class Sampler:
     def __init__(self):
+        self.graphics = None # made when the report is asked for
         self.before = {}     # pid: ticks
         self.at = time.monotonic()
         self.cpu_before = self.cpu_ticks()
@@ -232,6 +339,7 @@ class Sampler:
             groups.setdefault(r, []).append(pid)
 
         entries = desktop_entries()
+        named = {}  # pid: the app it belongs to
         out = []
         for r, pids in groups.items():
             head = procs.get(r) or procs[pids[0]]
@@ -257,6 +365,7 @@ class Sampler:
             else:
                 kind = "background"
             vital = any(critical(procs[x]) for x in pids) or head["uid"] != ME or SELF in pids
+            named.update({x: name for x in pids})
             items = sorted(({"pid": x, "name": program(procs[x]), "cpu": round(procs[x]["cpu"], 1), "memory": procs[x]["memory"]}
                             for x in pids), key=lambda i: -i["memory"])
             out.append({
@@ -285,8 +394,41 @@ class Sampler:
             k, v = line.split(":", 1)
             mem[k] = int(v.split()[0]) * 1024
         used = mem.get("MemTotal", 0) - mem.get("MemAvailable", 0)
-        return {"t": "tasks", "cpu": round(busy, 1), "cores": CORES, "memory": {"used": used, "total": mem.get("MemTotal", 1)},
-                "groups": sorted(merged.values(), key=lambda g: -g["memory"])}
+        sample = {"t": "tasks", "cpu": round(busy, 1), "cores": CORES, "memory": {"used": used, "total": mem.get("MemTotal", 1)},
+                  "groups": sorted(merged.values(), key=lambda g: -g["memory"])}
+        if self.graphics:
+            sample["report"] = self.report(procs, wins, named)
+        return sample
+
+    def report(self, procs, wins, named):
+        """What each part of awl costs: {"gpu" (percent, or null), "clock", "maxClock" (MHz), "parts":
+        [{"id", "cpu", "gpu", "memory", "pids" (the ones to end), "top" (others: the busiest apps)}]}"""
+        use, total = self.graphics.sample()
+        clock, most = self.graphics.clock()
+        parts, apps = {}, {}
+        for pid, p in procs.items():
+            part = part_for(pid, procs, wins)
+            engines = use.get(pid, {})
+            for where, key in ((parts, part),) + (((apps, named.get(pid, p["comm"])),) if part == "others" else ()):
+                a = where.setdefault(key, {"cpu": 0.0, "memory": 0, "engines": {}, "pids": []})
+                a["cpu"] += p["cpu"]
+                a["memory"] += p["memory"]
+                a["pids"].append(pid)
+                for e, v in engines.items():
+                    a["engines"][e] = a["engines"].get(e, 0) + v
+
+        def plain(a):
+            return {"cpu": round(a["cpu"], 2), "gpu": round(max(a["engines"].values(), default=0), 2), "memory": a["memory"]}
+        out = []
+        for key, a in parts.items():
+            mine = set(a["pids"])
+            row = dict(plain(a), id=key, pids=[x for x in a["pids"] if procs[x]["ppid"] not in mine])
+            if key == "others":
+                each = sorted((dict(plain(v), name=k) for k, v in apps.items()), key=lambda v: -(v["gpu"] + v["cpu"]))
+                row["top"] = each[:4]
+            out.append(row)
+        return {"gpu": round(min(100, max(total.values(), default=0)), 1) if self.graphics.files else None,
+                "clock": clock, "maxClock": most, "parts": out}
 
 
 def end(pids, force):
@@ -344,14 +486,23 @@ def serve():
                 continue
             elif m.get("k") == "watch":
                 every = 1.5
+            elif m.get("k") == "report":
+                s.graphics = Graphics() if m.get("on") else None
+                if s.graphics:
+                    s.graphics.sample()  # the start of a first, short measurement
+                    time.sleep(0.4)
         print(json.dumps(s.sample()), flush=True)
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["serve"]:
         serve()
-    elif sys.argv[1:] == ["once"]:
+    elif sys.argv[1:] in (["once"], ["report"]):
         s = Sampler()
+        if sys.argv[1] == "report":
+            s.graphics = Graphics()
+            s.graphics.sample()
+        s.sample()  # what everything has used so far, to count from
         time.sleep(1)
         print(json.dumps(s.sample()))
     else:

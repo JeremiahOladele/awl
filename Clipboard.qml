@@ -23,16 +23,22 @@ Singleton {
 	Timer { id: quiet; interval: 3000; onTriggered: root.note = "" }
 
 	// ---------------------------------------------------------------- the history
-	function start(): void { keeper.running = true; }
+	property bool started: false
+	readonly property bool keeping: started && Settings.clipHistory // off: nothing new is kept, what was stays
+	function start(): void { started = true; }
+	onKeepingChanged: keeper.running = keeping
 	Process {
 		id: keeper
 		command: ["python3", root.script, "watch"]
 		stdinEnabled: true
 		stdout: SplitParser { onRead: line => { if (line.includes('"changed"')) history.reload(); } }
-		onExited: again.start()
+		onExited: if (root.keeping) again.start()
 	}
-	Timer { id: again; interval: 3000; onTriggered: keeper.running = true }
-	function send(m: var): void { if (keeper.running) keeper.write(JSON.stringify(m) + "\n"); }
+	Timer { id: again; interval: 3000; onTriggered: if (root.keeping) keeper.running = true }
+	function send(m: var): void {
+		if (keeper.running) keeper.write(JSON.stringify(m) + "\n");
+		else if (!keeping) say("The clipboard's history is off: turn it on in Task Manager › Performance.");
+	}
 
 	property var items: []
 	FileView {

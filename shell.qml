@@ -170,7 +170,11 @@ ShellRoot {
 
 	// Hyprland's gaps and rounded corners follow awl's size. See awl_scale in hyprland.lua.
 	function fitHyprland(): void {
-		Quickshell.execDetached(["hyprctl", "eval", `if awl_scale then awl_scale(${Theme.scale}, "${Theme.styles[Theme.style]}") end`]);
+		Quickshell.execDetached(["hyprctl", "eval", `if awl_scale then awl_scale(${Theme.scale}, "${Theme.styles[Theme.style]}") end if awl_gaming then awl_gaming(${Mode.gaming}) end`]);
+	}
+	Connections {
+		target: Mode
+		function onGamingChanged() { root.fitHyprland(); }
 	}
 	Connections {
 		target: Theme

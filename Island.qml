@@ -61,6 +61,9 @@ Item {
 	// What it shows: "lex", "note", "media" or "" (nothing: it goes away). Being dragged, it keeps what it has.
 	readonly property string mode: dragging ? showing
 		: !here ? "" : lexOn ? "lex" : blocked ? "" : realNote ? "note" : mediaHere ? "media" : demoOn ? "note" : ""
+	// Music stays out for as long as it plays: over a full screen app, and in gaming mode, that's on a plain
+	// backing, or the blur behind its glass would keep the graphics chip working all that time (Frame.qml)
+	readonly property bool solid: showing === "media" && (fullscreen || Mode.gaming)
 	// Still drawn while it folds away
 	property string showing: ""
 	property var lastNote: null
@@ -355,6 +358,12 @@ Item {
 		visible: root.phase > 0
 		clip: true
 
+		Rectangle {
+			anchors.fill: parent
+			radius: Math.min(root.thick / 2, parent.width / 2, parent.height / 2)
+			color: Qt.alpha(Theme.deep, 0.8)
+			visible: root.solid
+		}
 		// Clear glass, with a faint card inside once it has opened up, like the side panel
 		Rectangle {
 			anchors { fill: parent; margins: 4 * root.s }

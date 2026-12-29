@@ -687,13 +687,13 @@ hl.window_rule({
 -- })
 -- overlayLayerRule:set_enabled(false)
 
--- Frosted blur behind awl's glass border and displays.
+-- Frosted blur behind awl's glass border and displays. The border asks for it itself, only while
+-- there is glass on the screen (Frame.qml): asked for here too, it would be there all the time.
 -- ignore_alpha leaves the clear middle of the screen and the soft shadow unblurred.
 hl.layer_rule({
     name  = "awl-glass",
     match = { namespace = "^awl-frame$" },
 
-    blur         = true,
     ignore_alpha = 0.3,
     no_anim      = true,
 })
@@ -738,6 +738,26 @@ hl.window_rule({
     opacity     = "0.0 override 0.0 override",
 })
 
+-- Many apps never say their window is solid, and Hyprland then blurs what's behind it each time
+-- anything in it moves, though none of that can be seen. It was most of what a full screen app cost the
+-- graphics chip. awl's own apps are see-through, so they keep it.
+hl.window_rule({
+    name  = "full-screen-no-blur",
+    match = { class = "negative:^awl-.*$", fullscreen = true },
+
+    no_blur = true,
+})
+-- In gaming mode, no other app is blurred behind at all, full screen or not. awl's shell calls this.
+-- (Switched on and off, not set to false: that would undo the rule above too.)
+local gamingNoBlur = hl.window_rule({
+    name  = "gaming-no-blur",
+    match = { class = "negative:^awl-.*$" },
+
+    no_blur = true,
+})
+gamingNoBlur:set_enabled(false)
+function awl_gaming(on) gamingNoBlur:set_enabled(on) end
+
 -- Minecraft (its class is "Minecraft* 1.21.1" and so on) scrolls at the usual speed, whatever Settings ›
 -- Keyboard's scroll speed is: faster, one turn of the wheel moved its hotbar several slots
 hl.window_rule({
@@ -770,7 +790,6 @@ function awl_scale(scale, style)
         name  = "awl-glass",
         match = { namespace = "^awl-frame$" },
 
-        blur         = true,
         ignore_alpha = style == "liquid" and 0.04 or 0.3,
         no_anim      = true,
     })

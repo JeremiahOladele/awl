@@ -12,6 +12,14 @@ Item {
 	id: root
 	property string screenName
 	property bool paused: false // videos rest while nothing of them is visible
+	// An app's window lies over all of the screen without being full screen, which Wallpaper Engine
+	// doesn't notice (it pauses itself for full screen ones): after a while its scene is stopped
+	property bool hidden: false
+	property bool longHidden: false
+	onHiddenChanged: if (hidden) unseen.restart(); else { unseen.stop(); longHidden = false; }
+	Timer { id: unseen; interval: 8000; onTriggered: root.longHidden = root.hidden }
+	readonly property bool resting: still || Mode.gaming || longHidden // no scene plays: its saved picture shows
+	readonly property bool still: !Settings.wallMoving // moving ones held still (Task Manager's report, Config › Motion)
 	property int pixels: 1920   // width to load pictures at
 	property bool loud: true    // plays the wallpaper's sound; one screen is enough
 	readonly property var wanted: {
@@ -24,7 +32,7 @@ Item {
 	property Item front: one
 	// A scene with no saved frame yet has only a small square preview. Rather than show that, the
 	// old wallpaper stays until Wallpaper Engine covers it (or can't).
-	function waits(w: var): bool { return Engine.available && Wallpapers.scene(w) && !w.picture && Engine.trouble !== w.path; }
+	function waits(w: var): bool { return Engine.available && !resting && Wallpapers.scene(w) && !w.picture && Engine.trouble !== w.path; }
 	readonly property bool waiting: waits(wanted)
 	onWaitingChanged: follow()
 	function follow(): void {
@@ -186,7 +194,7 @@ Item {
 			sourceComponent: AnimatedImage {
 				source: "file://" + slot.item.path
 				fillMode: Image.PreserveAspectCrop
-				paused: root.paused
+				paused: root.paused || root.still
 			}
 		}
 		Loader {
@@ -194,7 +202,7 @@ Item {
 			readonly property string path: slot.item?.kind === "video" ? slot.item.path : ""
 			anchors.fill: parent
 			// Its own file, so that awl still starts where Qt's video player is not installed
-			onPathChanged: path ? setSource("VideoWallpaper.qml", { path: path, paused: Qt.binding(() => root.paused),
+			onPathChanged: path ? setSource("VideoWallpaper.qml", { path: path, paused: Qt.binding(() => root.paused || root.still),
 				volume: Qt.binding(() => root.front === slot && root.loud ? Settings.sound : 0) }) : source = ""
 		}
 	}
@@ -204,7 +212,7 @@ Item {
 	// Animated scenes and web pages from Wallpaper Engine are drawn by a separate program, when it
 	// is installed. It draws its own background, so ours steps aside once that is up. Until then, or
 	// if it cannot show this one, there is the still picture.
-	readonly property string scene: Engine.available && Wallpapers.scene(wanted) ? wanted.path : ""
+	readonly property string scene: Engine.available && !resting && Wallpapers.scene(wanted) ? wanted.path : ""
 	// It also saves a picture of the frame picked for behind the glass (Wallpapers.pickFrame),
 	// counted from when it starts, so picking another one starts it again.
 	readonly property int frame: scene ? Wallpapers.frameOf(wanted) : 0

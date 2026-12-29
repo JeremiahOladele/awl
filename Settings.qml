@@ -20,6 +20,9 @@ Singleton {
 	// moves), "plain" (only still pictures; moving ones leave it clear) or "live" (the screen itself)
 	readonly property alias edge: adapter.edge
 	readonly property alias sound: adapter.sound // volume of wallpapers that come with sound, 0 = silent
+	readonly property alias wallMoving: adapter.wallMoving // moving wallpapers move; off: a still picture of them
+	readonly property alias glassBlur: adapter.glassBlur // what's behind awl's glass is blurred (Frame.qml)
+	readonly property alias clipHistory: adapter.clipHistory // what's copied is kept for Super+V (Clipboard.qml)
 	readonly property alias menuSpot: adapter.menuSpot // the cursor pushed against the middle of the bottom opens the start menu
 	readonly property alias pill: adapter.pill // what the dock's small pill shows, top to bottom (SystemState.choices)
 	// The island (Island.qml): how big, how quick on top of `speed`, which way it is turned ("auto"
@@ -227,6 +230,9 @@ Singleton {
 			property bool cleanMicEcho: true
 			property bool cleanMicEverywhere: false
 			property bool callEcho: false
+			property bool wallMoving: true
+			property bool clipHistory: true
+			property bool glassBlur: true
 		}
 	}
 }
