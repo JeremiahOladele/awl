@@ -1,7 +1,7 @@
 import QtQuick
 
 // Config › Lyrics: the song's words on the desktop (DesktopLyrics.qml): on or off, which side, how
-// big, how much the sung line grows, how many lines before and after it, and their color.
+// big, how much the sung line grows, how many lines before and after it, whether they stay over every app, and their color.
 // Every change shows on the desktop at once, while a song with timed words plays.
 Column {
 	id: root
@@ -18,6 +18,25 @@ Column {
 				if (on && !Settings.lyrics) Settings.set("lyrics", true);
 			}
 		}
+	}
+
+	SettingCard {
+		title: "Over every app"
+		about: "They stay in front of your windows, full screen ones too. Clicks go through to the app. In gaming mode they still rest."
+		side: Toggle {
+			on: Settings.lyricsOver
+			onToggled: on => Settings.set("lyricsOver", on)
+		}
+	}
+
+	SettingRow {
+		visible: Settings.lyricsOver // over a window they can't be dragged
+		setting: "lyricsY"
+		title: "Height on the screen"
+		about: "Where their middle is, from the top. On the bare desktop you can also drag them."
+		from: 0.05
+		to: 0.95
+		step: 0.01
 	}
 
 	SettingCard {
@@ -86,8 +105,23 @@ Column {
 		title: "Match the wallpaper"
 		about: "Colors the words from what is behind them on your wallpaper instead of plain white: a light shade of its colors, or a dark one where the wallpaper is bright."
 		side: Toggle {
-			on: Settings.lyricsTint
-			onToggled: on => Settings.set("lyricsTint", on)
+			on: Settings.lyricsTint && !Settings.lyricsInverse
+			onToggled: on => {
+				Settings.set("lyricsTint", on);
+				if (on) Settings.set("lyricsInverse", false);
+			}
+		}
+	}
+
+	SettingCard {
+		title: "Inverse colors"
+		about: "Every letter is the opposite color of what is right behind it: dark on white, light on black, orange on blue. Over a video or a game it keeps the graphics chip a little busier."
+		side: Toggle {
+			on: Settings.lyricsInverse
+			onToggled: on => {
+				Settings.set("lyricsInverse", on);
+				if (on) Settings.set("lyricsTint", false);
+			}
 		}
 	}
 }

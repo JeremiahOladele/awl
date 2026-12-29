@@ -190,7 +190,7 @@ ShellRoot {
 	Connections {
 		target: ToplevelManager
 		// (not the compressor: it stays beside the windows, so a file can be dragged in from one)
-		function onActiveToplevelChanged() { if (ToplevelManager.activeToplevel && !["compress", "convert", "search"].includes(Ui.menuPage)) Ui.closeMenu(); }
+		function onActiveToplevelChanged() { if (ToplevelManager.activeToplevel && !["compress", "convert", "search", "calc"].includes(Ui.menuPage)) Ui.closeMenu(); }
 	}
 
 	// The wallpaper page makes way for the file window, and comes back after it.

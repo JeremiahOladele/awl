@@ -23,11 +23,12 @@ Item {
 	readonly property bool converting: Ui.menuPage === "convert"
 	readonly property bool looking: Ui.menuPage === "search"
 	readonly property bool clipping: Ui.menuPage === "clipboard"
-	readonly property bool paged: choosing || compressing || converting || looking || clipping
+	readonly property bool summing: Ui.menuPage === "calc"
+	readonly property bool paged: choosing || compressing || converting || looking || clipping || summing
 	readonly property bool commanding: field.text.startsWith(">")
 
 	readonly property var tools: [
-		{ tool: true, name: "Calculator", about: "Work out sums", icon: "calculator" },
+		{ tool: true, name: "Calculator", about: "Work out sums, percentages and more", icon: "calculator", run: () => { Ui.menuPage = "calc"; } },
 		{ tool: true, name: "Convert", about: "Units, currencies and file types", icon: "convert", run: () => { Ui.menuPage = "convert"; } },
 		{ tool: true, name: "Clipboard", about: "What you copied, emoji and symbols (Super+V)", icon: "copy", run: () => { Ui.menuPage = "clipboard"; } },
 		{ tool: true, name: "Compress", about: "Make files and folders smaller", icon: "compress", run: () => { Ui.menuPage = "compress"; } },
@@ -57,7 +58,12 @@ Item {
 		}
 	}
 	readonly property var results: {
-		if (commanding) return findTools(field.text);
+		// A sum typed here is worked out at once: Enter copies the answer
+		const total = Calc.quick(field.text.replace(/^>/, ""));
+		const answer = total ? [{ tool: true, name: "= " + total.pretty, about: `${total.text} · Enter copies the answer`, icon: "calculator", more: "Open calculator",
+			run: () => { Calc.keep(total.text, total.value); Calc.copy(total.value); root.closed(); },
+			also: () => { Calc.start = total.text; Ui.menuPage = "calc"; } }] : [];
+		if (commanding) return answer.concat(findTools(field.text));
 		// saved workspaces by name: opening one brings back every app where it was
 		const spaces = Workspaces.match(field.text).map(w => ({ tool: true, name: w.name, icon: "grid",
 			about: "Workspace · " + w.windows + (w.windows === 1 ? " window: " : " windows: ") + w.apps.join(", "),
@@ -65,6 +71,7 @@ Item {
 		const apps = spaces.concat(Apps.match(field.text));
 		// Last of all, looking it up on the web (first when nothing else matches)
 		const typed = field.text.trim();
+		const sums = typed.length >= 4 && "calculator".startsWith(typed.toLowerCase()) ? tools.slice(0, 1) : [];
 		const web = typed.length >= 2 ? [{ tool: true, web: true, name: `Search the web for “${typed}”`, about: "Google's AI overview, top pages and pictures", icon: "globe",
 			run: () => { Search.find(typed); Ui.menuPage = "search"; } }] : [];
 		// Settings that fit what was typed ("default apps" → Settings › Default apps), from Places.qml
@@ -73,8 +80,10 @@ Item {
 		// An app whose name has a word starting with what was typed comes first; then the settings, then the files
 		const q = typed.toLowerCase();
 		const strong = apps.some(a => (a.name ?? "").toLowerCase().split(/[\s-]+/).some(w => w.startsWith(q)));
-		if (!files.length) return (strong ? apps.slice(0, 3).concat(places, apps.slice(3)) : places.concat(apps)).concat(web);
-		return (strong ? apps.slice(0, 3).concat(places, files) : places.concat(files, apps.slice(0, 3))).concat(web);
+		// (a date or a version could be read as a sum too: its answer goes after what was found)
+		const first = total?.sure ? answer : [], last = (total && !total.sure ? answer : []).concat(web);
+		if (!files.length) return first.concat(sums, strong ? apps.slice(0, 3).concat(places, apps.slice(3)) : places.concat(apps), last);
+		return first.concat(sums, strong ? apps.slice(0, 3).concat(places, files) : places.concat(files, apps.slice(0, 3)), last);
 	}
 	function fileAbout(f: var): string {
 		if (f.snippet && f.snippet !== "It looks like what you searched for") return f.snippet.replace(/\[\[|\]\]/g, "");
@@ -114,8 +123,8 @@ Item {
 		closed();
 	}
 
-	width: Math.min(choosing ? 1240 : looking ? 940 : compressing || converting ? 760 : clipping ? 660 : 620, parent.width - Theme.dock - 80)
-	height: Math.min(choosing ? 256 : compressing ? 520 : converting ? 580 : looking ? 680 : clipping ? 620 : files.length ? 580 : 400, parent.height * (looking || clipping ? 0.84 : 0.76))
+	width: Math.min(choosing ? 1240 : looking ? 940 : compressing || converting || summing ? 760 : clipping ? 660 : 620, parent.width - Theme.dock - 80)
+	height: Math.min(choosing ? 256 : compressing ? 520 : converting ? 580 : summing ? 500 : looking ? 680 : clipping ? 620 : files.length ? 580 : 400, parent.height * (looking || clipping ? 0.84 : 0.76))
 	component Resize: NumberAnimation { duration: Theme.ms(360); easing.type: Easing.OutCubic }
 	Behavior on width { enabled: root.reach === 1; Resize {} }
 	Behavior on height { enabled: root.reach === 1; Resize {} }
@@ -179,6 +188,15 @@ Item {
 		anchors.fill: parent
 		shown: root.open && root.converting
 		opacity: root.converting ? 1 : 0
+		visible: opacity > 0
+		Behavior on opacity { NumberAnimation { duration: Theme.ms(220) } }
+		onClosed: root.closed()
+	}
+
+	CalcPanel {
+		anchors.fill: parent
+		shown: root.open && root.summing
+		opacity: root.summing ? 1 : 0
 		visible: opacity > 0
 		Behavior on opacity { NumberAnimation { duration: Theme.ms(220) } }
 		onClosed: root.closed()
@@ -373,6 +391,13 @@ Item {
 					anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter; verticalCenterOffset: row.head / 2 }
 					icon: "folder"
 					onClicked: root.openFile(row.modelData, true)
+				}
+				PillButton { // a sum's: on to the calculator with it
+					visible: !!row.modelData.also
+					anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+					height: 32
+					text: row.modelData.more ?? ""
+					onClicked: row.modelData.also()
 				}
 				Text {
 					visible: row.soon

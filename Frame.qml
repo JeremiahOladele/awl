@@ -12,9 +12,9 @@ Scope {
 	required property ShellScreen screen
 	default property alias displays: area.data
 	readonly property bool menuOpen: Ui.menuScreen === screen.name
-	// The compressor stays open beside the windows (files are dragged in from them): it doesn't take
+	// The compressor stays open beside the windows (files are dragged in from them; the calculator, to read numbers off them): it doesn't take
 	// the whole screen's clicks or the keyboard, and a click elsewhere doesn't close it.
-	readonly property bool menuBeside: menuOpen && ["compress", "convert", "search"].includes(Ui.menuPage)
+	readonly property bool menuBeside: menuOpen && ["compress", "convert", "search", "calc"].includes(Ui.menuPage)
 	readonly property bool statusOpen: Ui.statusScreen === screen.name
 	readonly property bool sideOpen: Ui.sideScreen === screen.name
 	readonly property bool pocketOpen: Ui.pocketScreen === screen.name // the top-right panel, Vault and Mail
@@ -174,7 +174,8 @@ Scope {
 	// Where each will be once out, in the screen's own pixels.
 	DesktopLyrics {
 		screen: root.screen
-		away: root.fullscreen || Mode.gaming
+		away: Mode.gaming || root.fullscreen && !Settings.lyricsOver
+		blockers: [menu.glass, keySheet.glass, controls.glass, dash.glass, opening.glass, clipBar.glass, status.glass, pocket.glass]
 		panelEdge: root.sideOpen ? (canvas.width - Theme.sides.r - sidePanel.full) * Theme.scale : root.screen.width
 		pickerBox: root.menuOpen && menu.choosing ? Qt.rect(menu.x * Theme.scale, (canvas.height - Theme.sides.b - menu.height) * Theme.scale,
 			menu.width * Theme.scale, (menu.height + Theme.sides.b) * Theme.scale) : Qt.rect(0, 0, 0, 0)

@@ -9,7 +9,7 @@ Singleton {
 	id: root
 	readonly property string folder: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/awl"
 
-	readonly property var defaults: ({ scale: 0, clear: 0.73, speed: 1, style: "liquid", color: "#1a172b", edge: "plain", sound: 0.4, menuSpot: true, pill: ["network", "bluetooth", "battery"], islandSize: 1, islandSpeed: 1, lyricsSize: 1, lyricsGrow: 1.4, lyricsBefore: 2, lyricsAfter: 3, wallSwapTime: 0.9, lockAfter: 5, screenOff: 7, sleepAfter: 20, screenOffPlugged: 15, sleepPlugged: 0, batterySaver: 20, lowSleep: 5, kbRepeatRate: 25, kbRepeatDelay: 600, pointerSpeed: 0, touchScroll: 1, mouseScroll: 1, nightWarmth: 4000, duckLevel: 0.25 })
+	readonly property var defaults: ({ scale: 0, clear: 0.73, speed: 1, style: "liquid", color: "#1a172b", edge: "plain", sound: 0.4, menuSpot: true, pill: ["network", "bluetooth", "battery"], islandSize: 1, islandSpeed: 1, lyricsSize: 1, lyricsGrow: 1.4, lyricsBefore: 2, lyricsAfter: 3, lyricsY: 0.5, wallSwapTime: 0.9, lockAfter: 5, screenOff: 7, sleepAfter: 20, screenOffPlugged: 15, sleepPlugged: 0, batterySaver: 20, lowSleep: 5, kbRepeatRate: 25, kbRepeatDelay: 600, pointerSpeed: 0, touchScroll: 1, mouseScroll: 1, nightWarmth: 4000, duckLevel: 0.25 })
 	readonly property alias scale: adapter.scale // size of everything; 0: fitted to the screen (Theme.autoScale)
 	readonly property alias clear: adapter.clear // how see-through the glass is, 0 to 1
 	readonly property alias speed: adapter.speed // of animations
@@ -51,6 +51,8 @@ Singleton {
 	readonly property alias lyricsBefore: adapter.lyricsBefore
 	readonly property alias lyricsAfter: adapter.lyricsAfter
 	readonly property alias lyricsTint: adapter.lyricsTint
+	readonly property alias lyricsInverse: adapter.lyricsInverse // the inverse of whatever is behind them, instead
+	readonly property alias lyricsOver: adapter.lyricsOver // over every app, full screen ones too, not only on the wallpaper
 	readonly property alias dinoBest: adapter.dinoBest // Dino Runner's best, as the game counts it (its distance run)
 	// Changing wallpapers (WallpaperView.qml): how the new one comes in ("shapes", "circle", "fade" or
 	// "instant"), in how many seconds, and whether the shape turns as it grows
@@ -171,6 +173,8 @@ Singleton {
 			property real lyricsBefore: 2
 			property real lyricsAfter: 3
 			property bool lyricsTint: false
+			property bool lyricsInverse: false
+			property bool lyricsOver: false
 			property real dinoBest: 0
 			property string wallSwap: "shapes"
 			property real wallSwapTime: 0.9

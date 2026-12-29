@@ -1,5 +1,6 @@
 import Quickshell
 import Quickshell.Wayland
+import Quickshell.Hyprland
 import QtQuick
 import QtQuick.Effects
 
@@ -9,6 +10,9 @@ import QtQuick.Effects
 // song's are dimmed. Dragged up or down to move it (Settings.lyricsY); it takes no other clicks,
 // and none beside it. Config › Lyrics sets the rest: which side, how big, how many lines, and
 // whether the words take their color from the wallpaper behind them.
+// Or over every app, full screen ones too (Settings.lyricsOver): then clicks go through them while a
+// window is there, and they make room for awl's own panels. Their color can be the inverse of what is
+// behind them (Settings.lyricsInverse, see behind).
 // Made by Frame, which says where the side panel and the wallpaper picker are while they are out:
 // the words move aside for them, and come back once they close. The start menu just goes over them.
 PanelWindow {
@@ -18,6 +22,16 @@ PanelWindow {
 	property real panelEdge: screen.width
 	property rect pickerBox: Qt.rect(0, 0, 0, 0)
 	property bool away: false // a full screen app is over them, or gaming mode: nothing drawn, so nothing to redraw
+	property var blockers: [] // the shapes of awl's panels that are out, in awl's own units
+	readonly property bool over: Settings.lyricsOver
+	readonly property var monitor: Hyprland.monitorFor(screen)
+	readonly property var windows: monitor?.activeWorkspace?.toplevels.values ?? []
+	readonly property bool through: over && windows.length > 0 // the clicks are the app's
+	readonly property bool blocked: over && blockers.some(b => {
+		const k = Theme.scale;
+		return b && b.width > 0 && b.height > 0 && b.x * k < words.x + words.width && (b.x + b.width) * k > words.x
+			&& b.y * k < words.y + words.height && (b.y + b.height) * k > words.y;
+	})
 	readonly property bool wanted: Settings.desktopLyrics && Lyrics.state === "synced" && Lyrics.lines.length > 0 && Lyrics.player !== null
 	readonly property bool playing: Lyrics.player?.isPlaying ?? false
 
@@ -34,16 +48,20 @@ PanelWindow {
 	readonly property real otherHeight: metrics.height / grow + gap
 	FontMetrics { id: metrics; font { pixelSize: root.big; weight: Font.Bold } }
 
-	visible: (wanted || words.opacity > 0) && !away
+	// Which layer it is on counts from when it is shown: it goes for a moment to change it
+	property bool moving: false
+	onOverChanged: { moving = true; back.restart(); }
+	Timer { id: back; interval: 120; onTriggered: root.moving = false }
+	visible: (wanted || words.opacity > 0) && !away && !moving
 	color: "transparent"
 	exclusionMode: ExclusionMode.Ignore
-	WlrLayershell.layer: WlrLayer.Bottom
+	WlrLayershell.layer: over ? WlrLayer.Overlay : WlrLayer.Bottom
 	WlrLayershell.namespace: "awl-lyrics"
 	WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 	// The whole screen: the words move inside it, so neither a drag nor a push moves anything of the
 	// compositor's. Only the words themselves take the cursor.
 	anchors { top: true; bottom: true; left: true; right: true }
-	mask: Region { item: words }
+	mask: Region { item: root.through ? null : words }
 
 	// Across: off the dock and the border, on their side, and clear of the side panel while it is out
 	// (narrower if they must be)
@@ -85,7 +103,7 @@ PanelWindow {
 		const p = !w ? "" : w.kind === "image" ? w.thumb || w.path : w.picture || w.still || w.thumb;
 		return p ? "file://" + p : "";
 	}
-	readonly property bool tinting: Settings.lyricsTint && picture !== ""
+	readonly property bool tinting: Settings.lyricsTint && !inverse && picture !== ""
 	readonly property rect spot: Qt.rect(words.x, words.y, words.width, words.height)
 	onSpotChanged: if (tinting) look.restart()
 	onTintingChanged: {
@@ -171,6 +189,99 @@ PanelWindow {
 		}
 	}
 
+	// --- Or the inverse of what is behind them (Settings.lyricsInverse) ----------------------------
+	// What the screen shows there, without the words: the wallpaper's picture (of a moving one, the same
+	// frame as above), and the windows, drawn in their places. shaders/inverse.frag reads it, letter by
+	// letter. The screen itself can't be read for this: the words are on it.
+	readonly property bool inverse: Settings.lyricsInverse
+	Loader {
+		id: behind
+		active: root.inverse && root.visible
+		anchors.fill: parent
+		sourceComponent: Item {
+			id: scene
+			readonly property var tex: texture
+			// The windows under the words, the lowest first, from the highest one that hides the rest
+			readonly property var under: {
+				if (!root.over) return [];
+				const s = root.spot, m = root.monitor;
+				const box = t => { const o = t.lastIpcObject; return o?.at && o?.size ? Qt.rect(o.at[0] - root.screen.x, o.at[1] - root.screen.y, o.size[0], o.size[1]) : Qt.rect(0, 0, 0, 0); };
+				const rank = t => { const o = t.lastIpcObject; return (o?.fullscreen ? 2e6 : o?.floating ? 1e6 : 0) - (o?.focusHistoryID ?? 0); };
+				const all = root.windows.filter(t => t.wayland).map(t => ({ t: t, b: box(t), r: rank(t) }))
+					.filter(w => w.b.x < s.x + s.width && w.b.x + w.b.width > s.x && w.b.y < s.y + s.height && w.b.y + w.b.height > s.y).sort((a, b) => a.r - b.r);
+				for (let i = all.length - 1; i > 0; i--) {
+					const b = all[i].b;
+					if (b.x <= s.x && b.y <= s.y && b.x + b.width >= s.x + s.width && b.y + b.height >= s.y + s.height && !String(all[i].t.lastIpcObject?.class ?? "").startsWith("awl-")) return all.slice(i).map(w => w.t);
+				}
+				return all.map(w => w.t);
+			}
+			Item {
+				id: laid
+				anchors.fill: parent
+				Rectangle { anchors.fill: parent; color: "black" }
+				Image {
+					anchors.fill: parent
+					asynchronous: true
+					fillMode: Image.PreserveAspectCrop
+					sourceSize.width: root.screen.width
+					source: root.picture
+				}
+				Repeater {
+					model: ScriptModel { values: scene.under }
+					ScreencopyView {
+						id: shot
+						required property var modelData
+						readonly property var o: modelData.lastIpcObject
+						z: scene.under.indexOf(modelData)
+						x: (o?.at?.[0] ?? 0) - root.screen.x
+						y: (o?.at?.[1] ?? 0) - root.screen.y
+						width: o?.size?.[0] ?? 0
+						height: o?.size?.[1] ?? 0
+						captureSource: modelData.wayland
+						// Not `live`: a new picture comes each time the screen changes, and coloring the words
+						// changes it, so it would go round and round. Asked for now and then, a still screen is
+						// only read once. No more often than this: each one copies the whole window.
+						Timer { interval: 66; repeat: true; running: shot.hasContent; onTriggered: shot.captureFrame() }
+					}
+				}
+			}
+			// Windows' places aren't told as they move
+			Timer { interval: 500; repeat: true; running: root.over && root.windows.some(t => t.lastIpcObject?.floating && !t.lastIpcObject?.fullscreen); onTriggered: Hyprland.refreshToplevels() }
+			ShaderEffectSource {
+				id: texture
+				visible: false
+				sourceItem: laid
+				hideSource: true
+				sourceRect: Qt.rect(words.x, words.y - inked.spill, words.width, words.height + 2 * inked.spill)
+				width: words.width
+				height: words.height + 2 * inked.spill
+			}
+		}
+	}
+	Component { // the effect on the words, one or the other
+		id: inverted
+		ShaderEffect {
+			property var source
+			property var behind: behind_.item?.tex ?? null
+			readonly property var behind_: root.behindLoader
+			fragmentShader: Qt.resolvedUrl("shaders/inverse.frag.qsb")
+			// MultiEffect makes room for its shadow around the words' picture, and leaves it so when it
+			// goes: the words came out smaller
+			Component.onCompleted: inked.layer.sourceRect = Qt.rect(0, 0, 0, 0)
+		}
+	}
+	readonly property var behindLoader: behind
+	Component {
+		id: shadowed
+		MultiEffect {
+			shadowEnabled: true
+			shadowColor: root.shade
+			shadowBlur: 0.7
+			shadowVerticalOffset: 2
+			shadowHorizontalOffset: 0
+		}
+	}
+
 	// Shows it can be moved: a faint outline and a grip while the cursor is on it
 	Rectangle {
 		id: outline
@@ -211,7 +322,7 @@ PanelWindow {
 				root.settle();
 			}
 		}
-		opacity: root.wanted ? (root.playing ? 1 : 0.45) : 0
+		opacity: root.wanted && !root.blocked ? (root.playing ? 1 : 0.45) : 0
 		Behavior on opacity { NumberAnimation { duration: Theme.ms(500); easing.type: Easing.InOutQuad } }
 
 		// The lines themselves, with room above and below the block for lines that wrap (a layer
@@ -221,13 +332,7 @@ PanelWindow {
 			readonly property real spill: 3 * root.nowHeight
 			anchors { fill: parent; topMargin: -spill; bottomMargin: -spill }
 			layer.enabled: true
-			layer.effect: MultiEffect {
-				shadowEnabled: true
-				shadowColor: root.shade
-				shadowBlur: 0.7
-				shadowVerticalOffset: 2
-				shadowHorizontalOffset: 0
-			}
+			layer.effect: root.inverse ? inverted : shadowed
 
 			ListView {
 				id: roll

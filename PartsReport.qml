@@ -22,7 +22,7 @@ Item {
 		blur: { name: "Blur behind the glass", icon: "drop", about: () => "Softens what's behind awl's border and panels. It rests by itself over full screen apps, and in gaming mode.", within: "In Hyprland's number",
 			on: () => Settings.glassBlur, set: on => Settings.set("glassBlur", on), always: () => true },
 		shell: { name: "awl itself", icon: "window", about: () => "The border, dock, island, start menu, panels and notifications." },
-		lyrics: { name: "Desktop lyrics", icon: "lyrics", about: () => "The words of the song playing, on your wallpaper.", within: "In awl itself's number",
+		lyrics: { name: "Desktop lyrics", icon: "lyrics", about: () => "The words of the song playing, " + (Settings.lyricsOver ? "over your apps." : "on your wallpaper."), within: "In awl itself's number",
 			on: () => Settings.desktopLyrics, set: on => Settings.set("desktopLyrics", on), always: () => true },
 		cleanmic: { name: "Clean mic", icon: "mic", about: () => "Takes noise and this computer's own sound out of your microphone, all the time it's on.",
 			on: () => Settings.cleanMic, set: on => Settings.set("cleanMic", on), always: () => true },
