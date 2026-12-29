@@ -6,7 +6,7 @@ Rectangle {
 	id: root
 	signal go(string url)
 	signal pickWallpaper
-	radius: 14
+	radius: 8
 	color: Fl.panel
 	clip: true
 	readonly property string wall: Fl.s("wall")

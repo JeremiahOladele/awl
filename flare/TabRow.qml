@@ -1,7 +1,7 @@
 import QtQuick
 
-// One tab in the side panel. Click to open it, Ctrl+click (or the circle) to select it for an island,
-// middle-click to close, right-click for more. The circle, pin and close buttons show on hover.
+// One tab in the side panel. Click to open it, Ctrl+click to select it for an island,
+// middle-click to close, right-click for more. The circle shows while tabs are being selected.
 Rectangle {
 	id: root
 	required property string tabId
@@ -13,7 +13,7 @@ Rectangle {
 	signal menu(real x, real y)
 
 	width: parent ? parent.width : 200
-	height: 34
+	height: 36
 	radius: 9
 	color: active ? Qt.rgba(1, 1, 1, 0.09) : hit.containsMouse ? Qt.rgba(1, 1, 1, 0.05) : "transparent"
 
@@ -34,7 +34,7 @@ Rectangle {
 	Item {
 		id: circle
 		width: 28; height: parent.height
-		opacity: root.selecting || root.selected || hit.containsMouse || pick.containsMouse ? 1 : 0
+		visible: root.selecting || root.selected
 		Rectangle {
 			anchors.centerIn: parent
 			width: 12; height: 12; radius: 6
@@ -46,22 +46,23 @@ Rectangle {
 	}
 	Favicon {
 		id: fav
-		x: 28
+		x: circle.visible ? 28 : 9
+		size: 18
 		anchors.verticalCenter: parent.verticalCenter
 		tab: root.tab
 	}
 	Text {
-		anchors { left: fav.right; leftMargin: 9; right: parent.right; rightMargin: tools.visible ? tools.width + 6 : 8; verticalCenter: parent.verticalCenter }
+		anchors { left: fav.right; leftMargin: 10; right: parent.right; rightMargin: closeB.visible ? closeB.width + 8 : 8; verticalCenter: parent.verticalCenter }
 		text: root.tab ? (root.tab.title || Fl.host(root.tab.url) || "New tab") : ""
 		elide: Text.ElideRight
 		color: root.active ? Fl.text : Fl.soft
 		font.pixelSize: 13
 	}
-	Row {
-		id: tools
-		anchors { right: parent.right; rightMargin: 3; verticalCenter: parent.verticalCenter }
-		visible: hit.containsMouse || pinB.hovered || closeB.hovered
-		Btn { id: pinB; width: 26; height: 26; radius: 7; icon: "pin"; iconSize: 13; tint: Fl.muted; tip: root.tab && root.tab.pinned ? "Unpin" : "Pin"; onClicked: Fl.pinTab(root.tabId) }
-		Btn { id: closeB; width: 26; height: 26; radius: 7; icon: "close"; iconSize: 13; tint: Fl.muted; tip: "Close"; onClicked: Fl.closeTab(root.tabId) }
+	Btn {
+		id: closeB
+		anchors { right: parent.right; rightMargin: 5; verticalCenter: parent.verticalCenter }
+		visible: root.active || hit.containsMouse || hovered
+		width: 26; height: 26; radius: 7; icon: "close"; iconSize: 12; tint: Fl.muted; tip: "Close (Ctrl+W)"
+		onClicked: Fl.closeTab(root.tabId)
 	}
 }

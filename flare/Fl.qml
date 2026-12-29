@@ -13,6 +13,7 @@ QtObject {
 
 	// ---- colours
 	readonly property color bg: "#0f0e15"
+	readonly property color side: "#15131d" // the side panel
 	readonly property color panel: "#1c1a28"
 	readonly property color panel2: "#17151f"
 	readonly property color raised: "#2c2938"
@@ -28,7 +29,7 @@ QtObject {
 	// ---- icons: 24×24 stroke paths
 	readonly property var icons: ({
 		back: "M15 6l-6 6 6 6", forward: "M9 6l6 6-6 6", reload: "M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5",
-		stop: "M6 6l12 12M18 6L6 18", close: "M7 7l10 10M17 7L7 17", search: "M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM20 20l-4.5-4.5",
+		stop: "M6 6l12 12M18 6L6 18", lock: "M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM8 11V8a4 4 0 0 1 8 0v3", close: "M7 7l10 10M17 7L7 17", search: "M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM20 20l-4.5-4.5",
 		shield: "M12 3l8 3v6c0 4.5-3.3 8-8 9-4.7-1-8-4.5-8-9V6z", moon: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
 		gauge: "M4 17a8 8 0 1 1 16 0M12 17l4-5", puzzle: "M10 4a2 2 0 0 1 4 0v2h4v4h-2a2 2 0 0 0 0 4h2v4h-4v-2a2 2 0 0 0-4 0v2H6v-4h2a2 2 0 0 0 0-4H6V6h4z",
 		plus: "M12 5v14M5 12h14", pin: "M12 17v5M8 3h8l-1 7 3 4H6l3-4z", chevron: "M6 9l6 6 6-6", chevronRight: "M9 6l6 6-6 6",
@@ -89,10 +90,10 @@ QtObject {
 
 	function fresh(): var {
 		return {
-			v: 1, next: 10, ws: "w1",
+			v: 2, next: 10, ws: "w1",
 			workspaces: [{ id: "w1", name: "Personal", icon: "home", color: pastels[1], active: "t1", islands: [],
 				tabs: [{ id: "t1", kind: "home", url: "", title: "New tab", icon: "", island: "", pinned: false }] }],
-			settings: { sbW: 280, slim: false, wall: "desktop", ownImage: "", level: 2, customMem: 3072, customCpu: 40,
+			settings: { sbW: 208, slim: false, wall: "desktop", ownImage: "", level: 2, customMem: 3072, customCpu: 40,
 				gameLevel: 1, ads: true, allowAds: [], dark: true, darkOff: [], music: false, src: "yt",
 				musicW: 400, uiScale: 1, neverSave: [], kept: {},
 				autoSave: true, saveDir: "" }, // downloads: saved on their own, into saveDir ("" = ~/Downloads)
@@ -108,6 +109,7 @@ QtObject {
 				const s = JSON.parse(text);
 				const f = fresh();
 				for (const k in f.settings) if (s.settings && s.settings[k] === undefined) s.settings[k] = f.settings[k];
+				if ((s.v || 1) < 2) { s.v = 2; if (s.settings) s.settings.sbW = f.settings.sbW; } // the narrower side panel
 				if (s.workspaces && s.workspaces.length) st = Object.assign(f, s);
 			} catch (e) { console.warn("Flare: couldn't read the session:", e); }
 		}

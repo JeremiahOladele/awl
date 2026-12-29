@@ -16,9 +16,9 @@ Rectangle {
 	signal rightClicked
 	signal held // pressed and held (the maximize button: split screen)
 	property bool holdable: false
-	width: 36
-	height: 36
-	radius: 10
+	width: 34
+	height: 34
+	radius: 8
 	color: (on && plate) ? Qt.rgba(1, 1, 1, 0.1) : hit.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : "transparent"
 	Ico { anchors.centerIn: parent; d: root.path; color: root.tint; size: root.iconSize; filled: root.filled }
 	// held: a ring fills while it is held

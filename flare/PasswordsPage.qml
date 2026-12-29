@@ -8,7 +8,7 @@ Rectangle {
 	id: root
 	property var logins: []
 	signal changed
-	radius: 14
+	radius: 8
 	color: Fl.panel2
 	border.width: 1
 	border.color: Fl.line

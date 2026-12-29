@@ -9,7 +9,7 @@ import Flare.Native
 Rectangle {
 	id: root
 	signal adsSwitched // the page scripts change with it (Flare.qml updateScripts)
-	radius: 14
+	radius: 8
 	color: Fl.panel2
 	border.width: 1
 	border.color: Fl.line

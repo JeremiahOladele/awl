@@ -5,9 +5,10 @@ import QtQuick.Dialogs
 import QtWebEngine
 import Flare.Native
 
-// Flare, awl's browser. The window: the address bar on top (centred, with the ad blocker and force
-// dark for the site you're on inside it; performance and extensions on the right), the side panel
-// of workspaces and tabs on the left, the music panel when it's open, and the page.
+// Flare, awl's browser. The window: a slim title row; under it the side panel (workspaces, tabs, and
+// Flare's tools along its foot) and the page, each a rounded card. The page's card has the address
+// bar on top, with the ad blocker and force dark for the site you're on inside it; the music panel
+// lies over the page when it's open.
 // State lives in Fl.qml; the side panel in Sidebar.qml.
 Window {
 	id: win
@@ -605,6 +606,11 @@ Window {
 			if (step === "back") Fl.activate("t1");
 			if (step === "focus" && win.curView) win.curView.runJavaScript("u.value=''; p.value=''; u.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));");
 			if (step === "check" && win.curView) win.curView.runJavaScript("u.value + ' / ' + p.value.length", r => console.log("fields now", r));
+			if (step === "new") side.newTab();
+			if (step === "slim") side.toggle();
+			if (step === "full") win.full = !win.full;
+			if (step === "music") Fl.set("music", !Fl.s("music"));
+			if (["perf", "ext", "downloads", "settings"].includes(step)) side.tool(step);
 			if (step === "fill") console.log("fill menu shows", fillMenu.visible, fillMenu.list.length);
 			if (step === "fill" && fillMenu.list.length) win.fill(win.curView, fillMenu.list[0]);
 		}
@@ -642,7 +648,8 @@ Window {
 	}
 
 	// ---------------------------------------------------------------- keys
-	Shortcut { sequence: "Ctrl+T"; onActivated: { Fl.newTab("", "home", ""); Qt.callLater(() => home.focusSearch()); } }
+	Shortcut { sequence: "Ctrl+T"; onActivated: win.newTab() }
+	function newTab(): void { Fl.newTab("", "home", ""); Qt.callLater(() => home.focusSearch()); }
 	Shortcut { sequence: "Ctrl+W"; onActivated: Fl.closeTab(Fl.ws().active) }
 	Shortcut { sequence: "Ctrl+Shift+T"; onActivated: Fl.reopen() }
 	Shortcut { sequences: ["Ctrl+L", "F6", "Alt+D"]; onActivated: { address.forceActiveFocus(); address.selectAll(); } }
@@ -653,7 +660,7 @@ Window {
 	Shortcut { sequence: "Ctrl+Tab"; onActivated: win.step(1) }
 	Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.step(-1) }
 	Shortcut { sequence: "Ctrl+F"; onActivated: find.openIt() }
-	Shortcut { sequence: "Ctrl+B"; onActivated: Fl.set("slim", !Fl.s("slim")) }
+	Shortcut { sequence: "Ctrl+B"; onActivated: side.toggle() }
 	Shortcut { sequence: "Ctrl+J"; onActivated: Fl.openDownloads() }
 	Shortcut { sequence: "Ctrl+,"; onActivated: Fl.openSettings() }
 	Shortcut { sequence: "Ctrl+M"; onActivated: Fl.set("music", !Fl.s("music")) }
@@ -752,9 +759,15 @@ Window {
 			Rectangle { height: 6; radius: 3; color: Fl.accent; width: parent.width * Math.max(0.02, Math.min(1, parent.parent.part)) }
 		}
 	}
+	// under the address bar
 	component TopPop: Pop {
-		box.x: width - box.width - 14
-		box.y: 60
+		box.x: Math.max(8, width - box.width - 14)
+		box.y: Math.max(8, Math.min(topBar.height + 50, height - box.height - 8))
+	}
+	// beside the side panel's tools
+	component SidePop: Pop {
+		box.x: Math.max(8, Math.min(side.slim ? side.x + side.width + 8 : side.x + 8, width - box.width - 8))
+		box.y: Math.max(8, height - box.height - (side.slim ? 16 : 62))
 	}
 
 	// Everything you see, drawn at the size picked with Ctrl+plus / Ctrl+minus
@@ -770,7 +783,7 @@ Window {
 		id: topBar
 		visible: !win.full
 		width: parent.width
-		height: 60
+		height: 40
 		// the empty parts of the bar: drag to move the window, double-click for full screen
 		MouseArea {
 			anchors.fill: parent
@@ -779,129 +792,29 @@ Window {
 			onPositionChanged: m => { if (pressed && Math.abs(m.x - start.x) + Math.abs(m.y - start.y) > 6) win.startSystemMove(); }
 			onDoubleClicked: win.maximize()
 		}
-		Row {
-			id: nav
-			x: 12
+		Btn {
+			id: sideButton
+			x: 10
 			anchors.verticalCenter: parent.verticalCenter
-			spacing: 2
-			Btn { icon: "back"; tip: "Back (Alt+←)"; tint: win.curView && win.curView.canGoBack ? Fl.text : Fl.dim; onClicked: win.curView && win.curView.goBack() }
-			Btn { icon: "forward"; tip: "Forward (Alt+→)"; tint: win.curView && win.curView.canGoForward ? Fl.text : Fl.dim; onClicked: win.curView && win.curView.goForward() }
-			Btn {
-				icon: win.curView && win.curView.loading ? "stop" : "reload"
-				iconSize: 17
-				tip: win.curView && win.curView.loading ? "Stop" : "Reload (Ctrl+R)"
-				tint: win.curView ? Fl.text : Fl.dim
-				onClicked: if (win.curView) win.curView.loading ? win.curView.stop() : win.curView.reload()
-			}
+			icon: "sidebar"; iconSize: 17; tint: Fl.muted
+			tip: (side.slim ? "Show the tab list" : "Shrink to icons") + " (Ctrl+B)"
+			onClicked: side.toggle()
+		}
+		Text {
+			anchors.centerIn: parent
+			width: Math.min(implicitWidth, parent.width - 2 * Math.max(sideButton.x + sideButton.width, tools.width + 8) - 24)
+			elide: Text.ElideRight
+			text: win.title.replace(/ — Flare$/, "")
+			color: Fl.muted
+			font.pixelSize: 12
 		}
 		Row {
 			id: tools
-			anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-			spacing: 4
-			Btn {
-				visible: !win.narrow
-				icon: "gauge"; iconSize: 19
-				on: Fl.levelIndex !== 4
-				plate: perfPop.open
-				tip: "Performance limits: " + Fl.levels[Fl.levelIndex].name + (Fl.gaming && Fl.s("level") !== Fl.levelIndex ? " (game mode)" : "")
-				onClicked: perfPop.open = !perfPop.open
-			}
-			Btn { visible: !win.narrow; icon: "puzzle"; iconSize: 19; plate: extPop.open; on: extPop.open; tip: "Extensions"; onClicked: extPop.open = !extPop.open }
-			Btn { visible: !win.narrow; icon: "key"; iconSize: 19; tip: "Passwords"; onClicked: Fl.openPage("passwords") }
-			Rectangle { width: 1; height: 22; color: Fl.line; anchors.verticalCenter: parent.verticalCenter }
-			Btn { icon: "minimize"; iconSize: 16; tint: Fl.muted; tip: "Minimize"; onClicked: win.minimize() }
-			Btn { icon: "expand"; iconSize: 16; tint: Fl.muted; tip: "Cover the screen, or back · hold for split screen"; holdable: true; onClicked: win.maximize(); onHeld: win.splitPick() }
-			Btn { icon: "close"; iconSize: 15; tint: Fl.muted; tip: "Close"; onClicked: win.close() }
-		}
-		Rectangle {
-			id: bar
-			readonly property real room: tools.x - (nav.x + nav.width) - 40
-			width: Math.min(680, room)
-			x: Math.max(nav.x + nav.width + 20, (parent.width - width) / 2)
-			anchors.verticalCenter: parent.verticalCenter
-			height: 40
-			radius: 20
-			color: Fl.panel
-			border.width: 1
-			border.color: address.activeFocus ? Qt.alpha(Fl.accent, 0.6) : Fl.line
-			Ico { id: lens; x: 16; anchors.verticalCenter: parent.verticalCenter; d: Fl.icons.search; size: 15; color: Fl.muted }
-			TextInput {
-				id: address
-				anchors { left: lens.right; leftMargin: 10; right: siteTools.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
-				color: Fl.text
-				font.pixelSize: 14
-				clip: true
-				selectByMouse: true
-				selectionColor: Qt.alpha(Fl.accent, 0.4)
-				horizontalAlignment: activeFocus ? TextInput.AlignLeft : TextInput.AlignHCenter
-				readonly property string shown: {
-					const t = win.curTab;
-					if (!t || t.kind === "home") return "";
-					if (t.kind !== "web") return "flare://" + t.kind;
-					return win.curUrl.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
-				}
-				text: activeFocus ? text : shown
-				onActiveFocusChanged: { sugg.typed = ""; if (activeFocus) { text = win.curTab && win.curTab.kind === "web" ? win.curUrl : ""; selectAll(); } }
-				onTextEdited: sugg.ask(text)
-				onAccepted: { const pick = sugg.chosen(); const u = pick ? pick.url : Fl.toUrl(text); focus = false; win.go(u); }
-				Keys.onEscapePressed: { if (sugg.shown) { sugg.typed = ""; return; } focus = false; if (win.curView) win.curView.forceActiveFocus(); }
-				Keys.onDownPressed: sugg.move(1)
-				Keys.onUpPressed: sugg.move(-1)
-				Text {
-					visible: !address.text
-					anchors.fill: parent
-					verticalAlignment: Text.AlignVCenter
-					horizontalAlignment: address.activeFocus ? Text.AlignLeft : Text.AlignHCenter
-					text: "Search or type an address"
-					color: Fl.muted
-					font.pixelSize: 14
-				}
-			}
-			Row {
-				id: siteTools
-				anchors { right: parent.right; rightMargin: 5; verticalCenter: parent.verticalCenter }
-				spacing: 2
-				// on a Chrome Web Store page: install the extension here
-				Rectangle {
-					readonly property string storeId: { const m = /chromewebstore\.google\.com\/detail\/(?:[^\/]+\/)?([a-p]{32})/.exec(win.curUrl); return m ? m[1] : ""; }
-					visible: storeId !== ""
-					anchors.verticalCenter: parent.verticalCenter
-					width: addT.width + 22; height: 28; radius: 14
-					color: addHit.containsMouse ? "#ff9d5c" : Fl.accent
-					Text { id: addT; anchors.centerIn: parent; text: "Add to Flare"; color: Fl.accentInk; font.pixelSize: 12; font.weight: Font.Bold }
-					MouseArea { id: addHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { Native.installFromStore(parent.storeId); win.say("Adding the extension…", "", null); } }
-				}
-				Btn {
-					width: 30; height: 30; iconSize: 16; icon: "shield"
-					readonly property int n: { win.adRev; return win.curView ? Native.blockedOn(Fl.rawHost(win.curUrl)) : 0; }
-					readonly property bool allowed: { Fl.rev; return Fl.s("allowAds").includes(Fl.host(win.curUrl)); }
-					on: Fl.s("ads") && !allowed
-					plate: adsPop.open
-					tip: !Fl.s("ads") ? "Ad blocker is off" : allowed ? "Ads allowed on this site" : n + (n === 1 ? " ad or tracker blocked" : " ads and trackers blocked")
-					onClicked: adsPop.open = !adsPop.open
-					Rectangle {
-						visible: parent.on && parent.n > 0
-						anchors { right: parent.right; top: parent.top; rightMargin: -2; topMargin: -1 }
-						width: Math.max(14, cnt.width + 6); height: 14; radius: 7
-						color: Fl.accent
-						Text { id: cnt; anchors.centerIn: parent; text: parent.parent.n > 99 ? "99+" : parent.parent.n; color: Fl.accentInk; font.pixelSize: 9; font.weight: Font.Bold }
-					}
-				}
-				Btn {
-					width: 30; height: 30; iconSize: 15; icon: "moon"
-					on: Fl.darkFor(win.curUrl)
-					plate: darkPop.open
-					tip: on ? "Force dark is on here" : "Force dark is off here"
-					onClicked: darkPop.open = !darkPop.open
-				}
-			}
-			Rectangle {
-				anchors { left: parent.left; bottom: parent.bottom; leftMargin: 18; bottomMargin: 1 }
-				height: 2; radius: 1
-				width: (parent.width - 36) * ((win.curView ? win.curView.loadProgress : 100) / 100)
-				visible: win.curView ? win.curView.loading : false
-				color: Fl.accent
-			}
+			anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+			spacing: 2
+			Btn { width: 40; height: 30; icon: "minimize"; iconSize: 15; tint: Fl.muted; tip: "Minimize"; onClicked: win.minimize() }
+			Btn { width: 40; height: 30; icon: "expand"; iconSize: 14; tint: Fl.muted; tip: "Cover the screen, or back · hold for split screen"; holdable: true; onClicked: win.maximize(); onHeld: win.splitPick() }
+			Btn { width: 40; height: 30; icon: "close"; iconSize: 14; tint: hovered ? "white" : Fl.muted; color: hovered ? "#e5484d" : "transparent"; tip: "Close"; onClicked: win.close() }
 		}
 	}
 
@@ -913,10 +826,152 @@ Window {
 			id: side
 			visible: !win.full
 			narrow: win.narrow
-			anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+			anchors { left: parent.left; top: parent.top; bottom: parent.bottom; leftMargin: 8; bottomMargin: 8 }
+			z: 2 // its resize grip lies over the gap
 			music: music
+			openTool: perfPop.open ? "perf" : extPop.open ? "ext" : ""
+			onNewTab: win.newTab()
+			onTool: name => {
+				if (name === "perf") perfPop.open = !perfPop.open;
+				else if (name === "ext") extPop.open = !extPop.open;
+				else if (name === "downloads") Fl.openDownloads();
+				else if (name === "settings") Fl.openSettings();
+				else Fl.openPage(name);
+			}
 			onNewWorkspace: wsPop.start("")
 			onEditWorkspace: id => wsPop.start(id)
+		}
+		// the page's card
+		Rectangle {
+			id: card
+			anchors { left: win.full ? parent.left : side.right; right: parent.right; top: parent.top; bottom: parent.bottom; margins: win.full ? 0 : 8; topMargin: 0 }
+			color: win.full ? "black" : Fl.panel
+			radius: win.full ? 0 : 12
+			border.width: win.full ? 0 : 1
+			border.color: Qt.rgba(1, 1, 1, 0.08)
+		}
+		Item {
+			id: toolbar
+			visible: !win.full
+			anchors { left: card.left; right: card.right; top: card.top }
+			height: 48
+			z: 1
+			Row {
+				id: nav
+				x: 6
+				anchors.verticalCenter: parent.verticalCenter
+				spacing: 2
+				Btn { icon: "back"; tip: "Back (Alt+←)"; tint: win.curView && win.curView.canGoBack ? Fl.text : Fl.dim; onClicked: win.curView && win.curView.goBack() }
+				Btn { icon: "forward"; tip: "Forward (Alt+→)"; tint: win.curView && win.curView.canGoForward ? Fl.text : Fl.dim; onClicked: win.curView && win.curView.goForward() }
+				Btn {
+					icon: win.curView && win.curView.loading ? "stop" : "reload"
+					iconSize: 17
+					tip: win.curView && win.curView.loading ? "Stop" : "Reload (Ctrl+R)"
+					tint: win.curView ? Fl.text : Fl.dim
+					onClicked: if (win.curView) win.curView.loading ? win.curView.stop() : win.curView.reload()
+				}
+			}
+			Rectangle {
+				id: bar
+				anchors { left: nav.right; leftMargin: 6; right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+				height: 34
+				radius: 9
+				color: Fl.bg
+				border.width: 1
+				border.color: address.activeFocus ? Qt.alpha(Fl.accent, 0.6) : "transparent"
+				Ico {
+					id: lens
+					x: 12
+					anchors.verticalCenter: parent.verticalCenter
+					readonly property bool web: address.shown !== "" && !address.activeFocus
+					d: web && win.curUrl.startsWith("https:") ? Fl.icons.lock : web && win.curUrl.startsWith("http:") ? Fl.wsIcons.globe : Fl.icons.search
+					size: 14
+					color: Fl.muted
+				}
+				TextInput {
+					id: address
+					anchors { left: lens.right; leftMargin: 10; right: siteTools.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
+					color: activeFocus ? Fl.text : "transparent" // the address is drawn below, its site brighter than the rest
+					font.pixelSize: 13
+					clip: true
+					selectByMouse: true
+					selectionColor: Qt.alpha(Fl.accent, 0.4)
+					readonly property string shown: {
+						const t = win.curTab;
+						if (!t || t.kind === "home") return "";
+						if (t.kind !== "web") return "flare://" + t.kind;
+						return win.curUrl.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+					}
+					text: activeFocus ? text : shown
+					onActiveFocusChanged: { sugg.typed = ""; if (activeFocus) { text = win.curTab && win.curTab.kind === "web" ? win.curUrl : ""; selectAll(); } }
+					onTextEdited: sugg.ask(text)
+					onAccepted: { const pick = sugg.chosen(); const u = pick ? pick.url : Fl.toUrl(text); focus = false; win.go(u); }
+					Keys.onEscapePressed: { if (sugg.shown) { sugg.typed = ""; return; } focus = false; if (win.curView) win.curView.forceActiveFocus(); }
+					Keys.onDownPressed: sugg.move(1)
+					Keys.onUpPressed: sugg.move(-1)
+					Text {
+						visible: !address.text
+						anchors.fill: parent
+						verticalAlignment: Text.AlignVCenter
+						text: "Search or type an address"
+						elide: Text.ElideRight
+						color: Fl.muted
+						font.pixelSize: 13
+					}
+					Row {
+						visible: !address.activeFocus
+						anchors.verticalCenter: parent.verticalCenter
+						readonly property int cut: { const i = address.shown.replace("://", "___").search(/[\/?#]/); return i < 0 ? address.shown.length : i; }
+						Text { id: site; text: address.shown.slice(0, parent.cut); textFormat: Text.PlainText; color: Fl.text; font.pixelSize: 13 }
+						Text { width: Math.max(0, address.width - site.width); elide: Text.ElideRight; text: address.shown.slice(parent.cut); textFormat: Text.PlainText; color: Fl.muted; font.pixelSize: 13 }
+					}
+				}
+				Row {
+					id: siteTools
+					anchors { right: parent.right; rightMargin: 3; verticalCenter: parent.verticalCenter }
+					spacing: 2
+					// on a Chrome Web Store page: install the extension here
+					Rectangle {
+						readonly property string storeId: { const m = /chromewebstore\.google\.com\/detail\/(?:[^\/]+\/)?([a-p]{32})/.exec(win.curUrl); return m ? m[1] : ""; }
+						visible: storeId !== ""
+						anchors.verticalCenter: parent.verticalCenter
+						width: addT.width + 22; height: 28; radius: 14
+						color: addHit.containsMouse ? "#ff9d5c" : Fl.accent
+						Text { id: addT; anchors.centerIn: parent; text: "Add to Flare"; color: Fl.accentInk; font.pixelSize: 12; font.weight: Font.Bold }
+						MouseArea { id: addHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { Native.installFromStore(parent.storeId); win.say("Adding the extension…", "", null); } }
+					}
+					Btn {
+						width: 28; height: 28; iconSize: 15; icon: "shield"
+						readonly property int n: { win.adRev; return win.curView ? Native.blockedOn(Fl.rawHost(win.curUrl)) : 0; }
+						readonly property bool allowed: { Fl.rev; return Fl.s("allowAds").includes(Fl.host(win.curUrl)); }
+						on: Fl.s("ads") && !allowed
+						plate: adsPop.open
+						tip: !Fl.s("ads") ? "Ad blocker is off" : allowed ? "Ads allowed on this site" : n + (n === 1 ? " ad or tracker blocked" : " ads and trackers blocked")
+						onClicked: adsPop.open = !adsPop.open
+						Rectangle {
+							visible: parent.on && parent.n > 0
+							anchors { right: parent.right; top: parent.top; rightMargin: -2; topMargin: -1 }
+							width: Math.max(14, cnt.width + 6); height: 14; radius: 7
+							color: Fl.accent
+							Text { id: cnt; anchors.centerIn: parent; text: parent.parent.n > 99 ? "99+" : parent.parent.n; color: Fl.accentInk; font.pixelSize: 9; font.weight: Font.Bold }
+						}
+					}
+					Btn {
+						width: 28; height: 28; iconSize: 14; icon: "moon"
+						on: Fl.darkFor(win.curUrl)
+						plate: darkPop.open
+						tip: on ? "Force dark is on here" : "Force dark is off here"
+						onClicked: darkPop.open = !darkPop.open
+					}
+				}
+				Rectangle {
+					anchors { left: parent.left; bottom: parent.bottom; leftMargin: 9; bottomMargin: 0 }
+					height: 2; radius: 1
+					width: (parent.width - 18) * ((win.curView ? win.curView.loadProgress : 100) / 100)
+					visible: win.curView ? win.curView.loading : false
+					color: Fl.accent
+				}
+			}
 		}
 		// over the page, not beside it (z), so the page keeps its whole width
 		// What plays, for the desktop's media controls
@@ -935,11 +990,11 @@ Window {
 			visible: shown && !win.full
 			profile: win.profile
 			room: pageArea.width
-			anchors { left: side.right; leftMargin: 4; top: parent.top; bottom: parent.bottom; topMargin: 12; bottomMargin: 12 }
+			anchors { left: pageArea.left; top: pageArea.top; bottom: pageArea.bottom }
 		}
 		Item {
 			id: pageArea
-			anchors { left: win.full ? parent.left : side.right; right: parent.right; top: parent.top; bottom: parent.bottom; margins: win.full ? 0 : 12; leftMargin: win.full ? 0 : 4 }
+			anchors { fill: card; margins: win.full ? 0 : 6; topMargin: win.full ? 0 : toolbar.height }
 			Item {
 				id: pages
 				anchors.fill: parent
@@ -955,12 +1010,13 @@ Window {
 			}
 			// round the page's corners into the window
 			Rectangle {
-				visible: pages.visible && !win.full
-				anchors { fill: parent; margins: -8 }
-				radius: 22
+				visible: (pages.visible || home.visible) && !win.full
+				z: 1
+				anchors { fill: parent; margins: -5 }
+				radius: 13
 				color: "transparent"
-				border.width: 8
-				border.color: Fl.bg
+				border.width: 5
+				border.color: Fl.panel
 			}
 			HomePage {
 				id: home
@@ -1229,8 +1285,8 @@ Window {
 		}
 		visible: shown
 		z: 60
-		x: bar.x
-		y: topBar.height - 6
+		x: card.x + bar.x
+		y: topBar.height + toolbar.height - 4
 		width: bar.width
 		height: list.height + 12
 		radius: 16
@@ -1280,7 +1336,7 @@ Window {
 	}
 
 	// ---------------------------------------------------------------- panels
-	TopPop {
+	SidePop {
 		id: perfPop
 		property int used: -1
 		Timer { interval: 2000; repeat: true; running: perfPop.open; triggeredOnStart: true; onTriggered: perfPop.used = Native.memoryMB() }
@@ -1398,7 +1454,7 @@ Window {
 	}
 
 	QtObject { id: ext; property int rev: 0 }
-	TopPop {
+	SidePop {
 		id: extPop
 		readonly property var list: { ext.rev; return open ? Native.extensions() : []; }
 		FText { text: "Extensions"; kind: "title" }
@@ -1454,7 +1510,7 @@ Window {
 		title: "Add an unpacked extension"
 		onAccepted: Native.installExtension(selectedFolder.toString())
 	}
-	TopPop {
+	SidePop {
 		id: extPage
 		property url url
 		boxWidth: 380
@@ -1527,8 +1583,8 @@ Window {
 		property string pickIcon: "star"
 		property string pickColor: Fl.pastels[0]
 		boxWidth: 320
-		box.x: 14
-		box.y: 60
+		box.x: 16
+		box.y: 80
 		function start(id: string): void {
 			editing = id;
 			const w = id ? Fl.wsById(id) : null;

@@ -9,7 +9,7 @@ Rectangle {
 	id: root
 	property var live: ({})      // download id → its live request, while this Flare is running
 	property int tick: 0          // goes up as downloads move along
-	radius: 14
+	radius: 8
 	color: Fl.panel2
 	border.width: 1
 	border.color: Fl.line
