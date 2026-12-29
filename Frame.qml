@@ -62,7 +62,7 @@ Scope {
 		property real touchedAt: 0    // and where along it
 		property bool over: false     // cursor is on the revealed border
 		// pushed: the same, as Hyprland itself sees the cursor (hyprland.lua), whatever window has it
-		readonly property bool pushed: Ui.edgePushed === side && root.fullscreen && !Mode.gaming && Hyprland.focusedMonitor === Hyprland.monitorFor(root.screen)
+		readonly property bool pushed: Ui.edgePushed === side && root.fullscreen && !Mode.edgesOff && Hyprland.focusedMonitor === Hyprland.monitorFor(root.screen)
 		readonly property bool wanted: touched || pushed || over || (side === "r" && (controls.open || controls.held || root.statusOpen || root.sideOpen || root.pocketOpen)) || (side === "b" && root.statusOpen) || (side === "t" && (dash.open || clipBar.open || root.pocketOpen)) || (side === "l" && plate.hovered) || Array.from(area.children).some(d =>
 			d.links?.[side] && (d.hovered || d.pressed))
 		property bool revealed: false
@@ -99,7 +99,7 @@ Scope {
 		required property Edge edge
 		// Always there, so it is ready the moment something goes full screen, and taking the cursor
 		// only then (gaming: touching an edge brings nothing out).
-		readonly property bool active: root.fullscreen && !Mode.gaming
+		readonly property bool active: root.fullscreen && !Mode.edgesOff
 		onActiveChanged: if (!active) edge.touched = false
 		mask: active ? whole : none
 		Region { id: whole; x: 0; y: 0; width: trigger.width; height: trigger.height }
@@ -157,7 +157,7 @@ Scope {
 			anchors.fill: parent
 			screenName: root.screen.name
 			pixels: Math.ceil(root.screen.width * root.screen.devicePixelRatio)
-			paused: root.fullscreen || Mode.gaming
+			paused: root.fullscreen || Mode.wallpaperOff
 			hidden: root.covered
 			loud: root.screen === Quickshell.screens[0]
 		}
@@ -174,7 +174,7 @@ Scope {
 	// Where each will be once out, in the screen's own pixels.
 	DesktopLyrics {
 		screen: root.screen
-		away: Mode.gaming || root.fullscreen && !Settings.lyricsOver
+		away: Mode.lyricsOff || root.fullscreen && !Settings.lyricsOver
 		blockers: [menu.glass, keySheet.glass, controls.glass, dash.glass, opening.glass, clipBar.glass, status.glass, pocket.glass]
 		panelEdge: root.sideOpen ? (canvas.width - Theme.sides.r - sidePanel.full) * Theme.scale : root.screen.width
 		pickerBox: root.menuOpen && menu.choosing ? Qt.rect(menu.x * Theme.scale, (canvas.height - Theme.sides.b - menu.height) * Theme.scale,
@@ -210,7 +210,7 @@ Scope {
 		// only behind a panel that's out. (hyprland.lua's "awl-glass" rule must not ask for it too.)
 		// (11: the island's place in the glass's boxes. Playing music over an app it draws its own backing.)
 		readonly property bool panelOut: glass.boxes.some((b, i) => b && !(island.solid && i === 11) && b.width > 0 && b.height > 0 && b.x < canvas.width && b.y < canvas.height && b.x + b.width > 0 && b.y + b.height > 0)
-		readonly property bool blurring: Settings.glassBlur && (panelOut || root.anyShown && !Mode.gaming)
+		readonly property bool blurring: Settings.glassBlur && (panelOut || root.anyShown && !Mode.blurOff)
 		// For looking into it: qs -c awl ipc call frame-eDP-1 glass
 		IpcHandler {
 			target: "frame-" + root.screen.name
@@ -317,7 +317,7 @@ Scope {
 					Item {
 						width: parent.width
 						height: 2
-						HoverHandler { id: pushed; enabled: !Mode.gaming }
+						HoverHandler { id: pushed; enabled: !Mode.edgesOff }
 					}
 				}
 				// The right part of the top edge, round the corner: pressed there and dragged down, it pulls
@@ -350,7 +350,7 @@ Scope {
 					width: 320
 					height: 2
 					anchors.bottom: parent.bottom
-					HoverHandler { id: pushedB; enabled: !Mode.gaming }
+					HoverHandler { id: pushedB; enabled: !Mode.edgesOff }
 				}
 				// The right part of the bottom edge, as wide as the status menu and on round the corner:
 				// pressed anywhere there and dragged up, it pulls out the status menu. (A click alone does
@@ -412,7 +412,7 @@ Scope {
 						anchors.right: parent.right
 						width: 2
 						height: parent.height
-						HoverHandler { id: pressed; enabled: !Mode.gaming }
+						HoverHandler { id: pressed; enabled: !Mode.edgesOff }
 					}
 				}
 			}

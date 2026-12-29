@@ -314,7 +314,7 @@ Item {
 				width: tiles.tileW
 				icon: "gamepad"; label: "Gaming"
 				on: Mode.mode === "gaming"
-				tip: "Gaming mode: screen edges open nothing, the glass stops watching the screen, moving wallpapers rest and Lex is off, freeing memory. Your settings aren't changed. Super+G switches it too."
+				tip: "Gaming mode: awl keeps out of a game's way and rests what would slow it down. Pick what in Config › Gaming. Your other settings aren't changed. Super+G switches it too."
 				onClicked: Mode.setMode(Mode.mode === "gaming" ? "regular" : "gaming")
 			}
 			QuickTile {

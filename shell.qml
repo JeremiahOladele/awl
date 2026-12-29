@@ -142,6 +142,7 @@ ShellRoot {
 	LockScreen {}
 	Idle { id: idle }
 	Power { id: power; idle: idle; here: root.here }
+	GamePower { low: power.low; saving: power.saving }
 	// qs -p ~/.config/quickshell/awl/shell.qml ipc call lock now
 	IpcHandler {
 		target: "lock"
@@ -170,11 +171,11 @@ ShellRoot {
 
 	// Hyprland's gaps and rounded corners follow awl's size. See awl_scale in hyprland.lua.
 	function fitHyprland(): void {
-		Quickshell.execDetached(["hyprctl", "eval", `if awl_scale then awl_scale(${Theme.scale}, "${Theme.styles[Theme.style]}") end if awl_gaming then awl_gaming(${Mode.gaming}) end`]);
+		Quickshell.execDetached(["hyprctl", "eval", `if awl_scale then awl_scale(${Theme.scale}, "${Theme.styles[Theme.style]}") end if awl_gaming then awl_gaming(${Mode.blurOff}) end`]);
 	}
 	Connections {
 		target: Mode
-		function onGamingChanged() { root.fitHyprland(); }
+		function onBlurOffChanged() { root.fitHyprland(); }
 	}
 	Connections {
 		target: Theme

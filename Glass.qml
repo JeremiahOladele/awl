@@ -20,7 +20,7 @@ Item {
 	// What the rim bends (see Settings.edge). A still picture only matches a wallpaper that doesn't
 	// move; for one that does, it is the frame you picked, or nothing and the rim stays clear.
 	readonly property var wallpaper: Wallpapers.current
-	readonly property bool live: !sample && Theme.liquid && Settings.edge === "live" && !Mode.gaming && screen !== null
+	readonly property bool live: !sample && Theme.liquid && Settings.edge === "live" && !Mode.blurOff && screen !== null
 	readonly property bool lens: sample || Settings.edge === "frame" || !Wallpapers.moving(wallpaper)
 	readonly property string picture: !wallpaper ? ""
 		: Wallpapers.moving(wallpaper) && !sample && wallpaper.picture ? wallpaper.picture : wallpaper.still ?? ""

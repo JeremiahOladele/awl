@@ -160,13 +160,13 @@ Singleton {
 	}
 
 	// Keeping the last seconds ready follows the setting (and restarts when what it records changes)
-	readonly property string replayWish: JSON.stringify([ClipSettings.get("replay"), ClipSettings.get("replaySeconds"), ClipSettings.get("replayFps"),
+	readonly property string replayWish: JSON.stringify([ClipSettings.get("replay") && !Mode.replayOff, ClipSettings.get("replaySeconds"), ClipSettings.get("replayFps"),
 		ClipSettings.get("kbps"), ClipSettings.get("mic"), ClipSettings.get("replayMic"), ClipSettings.get("sound"), ClipSettings.get("cursor"), Hyprland.focusedMonitor?.name ?? ""])
 	onReplayWishChanged: replayTimer.restart()
 	Timer {
 		id: replayTimer
 		interval: 1500
-		onTriggered: if (engine.ready) root.ask(ClipSettings.get("replay") ? "replay-on" : "replay-off", { output: Hyprland.focusedMonitor?.name ?? "" }, m => root.replayOn = !!m.on)
+		onTriggered: if (engine.ready) root.ask(ClipSettings.get("replay") && !Mode.replayOff ? "replay-on" : "replay-off", { output: Hyprland.focusedMonitor?.name ?? "" }, m => root.replayOn = !!m.on)
 	}
 
 	// ---- talking to scripts/clipper.py

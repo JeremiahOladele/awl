@@ -22,7 +22,7 @@ import QtQuick.Effects
 //
 // A notification takes its place for a moment: the app's icon and name. Hovered, it grows (away from
 // its border) to show the notification, and stays while the cursor is on it; a click opens the side
-// panel's Notifications, × dismisses it. In gaming mode only urgent ones come (Notifs).
+// panel's Notifications, × dismisses it. Which ones come in gaming mode is picked in Config › Gaming (Notifs).
 //
 // Dragged, it moves: near a border it holds on to it, elsewhere it floats, either way snapping to a
 // grid (shown while dragging). Hold Ctrl while dragging to place it freely. Its size, speed, turn,
@@ -43,7 +43,7 @@ Item {
 	readonly property var player: Settings.islandMedia ? Media.shown : null
 	// The app it plays in is in front: that has its own controls
 	readonly property bool inFront: player !== null && Media.playsIn(player, Hyprland.activeToplevel)
-	readonly property bool mediaHere: player !== null && !inFront && !(fullscreen && Mode.gaming)
+	readonly property bool mediaHere: player !== null && !inFront && !Mode.musicOff
 	// A sample, while its looks are being changed in Config
 	property bool demoOn: false
 	readonly property var demoNote: ({ demo: true, appName: "Island", summary: "This is the island",
@@ -63,7 +63,8 @@ Item {
 		: !here ? "" : lexOn ? "lex" : blocked ? "" : realNote ? "note" : mediaHere ? "media" : demoOn ? "note" : ""
 	// Music stays out for as long as it plays: over a full screen app, and in gaming mode, that's on a plain
 	// backing, or the blur behind its glass would keep the graphics chip working all that time (Frame.qml)
-	readonly property bool solid: showing === "media" && (fullscreen || Mode.gaming)
+	// A notification in gaming mode is on one too: a game is moving behind it.
+	readonly property bool solid: showing === "media" && (fullscreen || Mode.blurOff) || showing === "note" && Mode.blurOff
 	// Still drawn while it folds away
 	property string showing: ""
 	property var lastNote: null

@@ -22,7 +22,7 @@ Singleton {
 	signal said()                     // something new to show: the island shows Lex
 
 	// gaming mode turns Lex off (his models free their memory and the processor), and back on after
-	readonly property bool lexOn: Settings.voiceOn && !Mode.gaming
+	readonly property bool lexOn: Settings.voiceOn && !Mode.lexOff
 	readonly property string lexDir: Quickshell.shellPath("voice")
 
 	// ---- the clean mic ----
@@ -148,7 +148,7 @@ Singleton {
 	// the key: held is listening, at most 20 s
 	property bool holding: false
 	function press(): void {
-		if (Settings.voiceOn && Mode.gaming && !holding) { Clipper.say("Lex is off in gaming mode"); return; }
+		if (Settings.voiceOn && Mode.lexOff && !holding) { Clipper.say("Lex is off in gaming mode"); return; }
 		if (!lex.running || holding) return;
 		holding = true;
 		holdCap.restart();

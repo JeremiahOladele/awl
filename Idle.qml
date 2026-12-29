@@ -10,7 +10,7 @@ import QtQuick
 Scope {
 	id: root
 
-	readonly property bool kept: Mode.awake || Mode.gaming || Lock.blocked.split(":").includes("idle")
+	readonly property bool kept: Mode.awake || Mode.keepsAwake || Lock.blocked.split(":").includes("idle")
 	// In seconds, 0 = never
 	readonly property int lockAt: Math.round(Settings.lockAfter * 60)
 	// on battery and plugged in each have their own (Settings › Power)

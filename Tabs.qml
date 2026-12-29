@@ -7,6 +7,7 @@ Item {
 	property int current: 0
 	property bool shown: true // draws the line in
 	function button(i: int): Item { return buttons.itemAt(i); } // the tour points at one
+	readonly property real tabW: Math.min(120, Math.max(60, width / Math.max(1, tabs.length))) // narrower when they wouldn't fit
 	implicitHeight: 57
 
 	Row {
@@ -21,7 +22,7 @@ Item {
 				required property var modelData
 				required property int index
 				readonly property bool current: index === root.current
-				width: 120
+				width: root.tabW
 				height: 54
 				Rectangle {
 					anchors { fill: parent; bottomMargin: 4 }
@@ -58,7 +59,7 @@ Item {
 	}
 	Rectangle { // under the current tab
 		y: line.y - 2
-		x: bar.x + root.current * 120 + (120 - width) / 2
+		x: bar.x + root.current * root.tabW + (root.tabW - width) / 2
 		width: root.shown ? 84 : 0
 		height: 3
 		radius: 1.5

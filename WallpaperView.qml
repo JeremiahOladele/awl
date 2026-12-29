@@ -18,7 +18,7 @@ Item {
 	property bool longHidden: false
 	onHiddenChanged: if (hidden) unseen.restart(); else { unseen.stop(); longHidden = false; }
 	Timer { id: unseen; interval: 8000; onTriggered: root.longHidden = root.hidden }
-	readonly property bool resting: still || Mode.gaming || longHidden // no scene plays: its saved picture shows
+	readonly property bool resting: still || Mode.wallpaperOff || longHidden // no scene plays: its saved picture shows
 	readonly property bool still: !Settings.wallMoving // moving ones held still (Task Manager's report, Config › Motion)
 	property int pixels: 1920   // width to load pictures at
 	property bool loud: true    // plays the wallpaper's sound; one screen is enough

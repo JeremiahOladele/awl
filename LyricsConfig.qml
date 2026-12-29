@@ -22,7 +22,7 @@ Column {
 
 	SettingCard {
 		title: "Over every app"
-		about: "They stay in front of your windows, full screen ones too. Clicks go through to the app. In gaming mode they still rest."
+		about: "They stay in front of your windows, full screen ones too. Clicks go through to the app. In gaming mode they rest, unless you change that in Config › Gaming."
 		side: Toggle {
 			on: Settings.lyricsOver
 			onToggled: on => Settings.set("lyricsOver", on)

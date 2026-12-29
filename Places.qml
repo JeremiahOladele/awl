@@ -105,7 +105,8 @@ Singleton {
 		{ tab: "Island", icon: "music", words: "island dynamic island notch media now playing notifications" },
 		{ tab: "Lyrics", icon: "lyrics", words: "lyrics song words karaoke desktop" },
 		{ tab: "Lock", icon: "lock", names: "lock screen", words: "lock screen lockscreen password fingerprint idle screen off sleep dim" },
-		{ tab: "Voice", icon: "mic", names: "lex voice assistant", words: "voice lex assistant wake word speech commands brain clean mic noise spoken replies" }
+		{ tab: "Voice", icon: "mic", names: "lex voice assistant", words: "voice lex assistant wake word speech commands brain clean mic noise spoken replies" },
+		{ tab: "Gaming", icon: "gamepad", names: "gaming mode game mode", words: "gaming game mode games play performance fps focus edges notifications rest power" }
 	]
 
 	// The top-right panel's tabs (PocketPanel.qml)

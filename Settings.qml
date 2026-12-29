@@ -121,6 +121,17 @@ Singleton {
 	readonly property alias voiceBrainWhere: adapter.voiceBrainWhere // "here" (Ollama) or "online" (a Claude API key, voice/brain.py)
 	readonly property alias voiceBrainOnlineModel: adapter.voiceBrainOnlineModel
 	readonly property alias voiceLearn: adapter.voiceLearn // Lex learns what you mean as you go (voice/learned.py)
+	// What gaming mode does while it's on (Mode.qml, Config › Gaming): true rests, or turns on, that thing
+	readonly property alias gameEdges: adapter.gameEdges
+	readonly property alias gameBlur: adapter.gameBlur
+	readonly property alias gameWallpaper: adapter.gameWallpaper
+	readonly property alias gameLyrics: adapter.gameLyrics
+	readonly property alias gameMusic: adapter.gameMusic
+	readonly property alias gameNotes: adapter.gameNotes // notifications in the island: "all", "urgent" or "none"
+	readonly property alias gameLex: adapter.gameLex
+	readonly property alias gameReplay: adapter.gameReplay
+	readonly property alias gameAwake: adapter.gameAwake
+	readonly property alias gamePower: adapter.gamePower
 	readonly property alias cleanMic: adapter.cleanMic
 	readonly property alias cleanMicEcho: adapter.cleanMicEcho // the computer's own sound taken out of it
 	readonly property alias cleanMicEverywhere: adapter.cleanMicEverywhere
@@ -237,6 +248,16 @@ Singleton {
 			property bool wallMoving: true
 			property bool clipHistory: true
 			property bool glassBlur: true
+			property bool gameEdges: true
+			property bool gameBlur: true
+			property bool gameWallpaper: true
+			property bool gameLyrics: true
+			property bool gameMusic: true
+			property string gameNotes: "all"
+			property bool gameLex: true
+			property bool gameReplay: false
+			property bool gameAwake: true
+			property bool gamePower: false
 		}
 	}
 }

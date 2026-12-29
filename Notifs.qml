@@ -5,7 +5,8 @@ import QtQuick
 
 // awl's notification service: apps' notifications come here. They are kept (until dismissed) for the
 // side panel's Notifications tab, grouped by app, and the newest shows for a moment in the island
-// at the top (Island.qml). In gaming mode only urgent ones show there; the rest wait in the panel.
+// at the top (Island.qml). In gaming mode all, only urgent ones or none show there, as picked in
+// Config › Gaming; the rest wait in the panel.
 Singleton {
 	id: root
 	readonly property var all: server.trackedNotifications.values
@@ -58,7 +59,7 @@ Singleton {
 			const t = Object.assign({}, root.times);
 			t[n.id] = Date.now();
 			root.times = t;
-			if (!Mode.gaming || n.urgency === NotificationUrgency.Critical) {
+			if (Mode.notes === "all" || Mode.notes === "urgent" && n.urgency === NotificationUrgency.Critical) {
 				root.latest = n;
 				away.interval = n.urgency === NotificationUrgency.Critical ? 12000 : 5500;
 				away.restart();

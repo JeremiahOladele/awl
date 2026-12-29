@@ -27,7 +27,8 @@ AwlWindow {
 			{ name: "Island", icon: "music" },
 			{ name: "Lyrics", icon: "lyrics" },
 			{ name: "Lock", icon: "lock" },
-			{ name: "Voice", icon: "mic" }
+			{ name: "Voice", icon: "mic" },
+			{ name: "Gaming", icon: "gamepad" }
 		]
 	}
 
@@ -99,6 +100,10 @@ AwlWindow {
 	Page {
 		tab: 7
 		VoiceConfig {}
+	}
+	Page {
+		tab: 8
+		GamingConfig {}
 	}
 	Page {
 		tab: 2
