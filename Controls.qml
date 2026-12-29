@@ -258,9 +258,9 @@ Item {
 		}
 		Channel {
 			name: "Wallpaper"
-			value: Settings.sound
+			value: Engine.level
 			silent: Settings.sound <= 0
-			onMoved: v => Settings.set("sound", Math.round(v * 100) / 100)
+			onMoved: v => Engine.setLevel(Math.round(v * 100) / 100)
 			Icon { anchors.centerIn: parent; name: "picture"; size: 22 }
 		}
 		Repeater {

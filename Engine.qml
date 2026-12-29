@@ -70,7 +70,28 @@ Singleton {
 		}
 	}
 	onStreamsChanged: tune()
-	Connections { target: Settings; function onSoundChanged() { root.tune(); } }
+	Connections { target: Settings; function onSoundChanged() { root.said(); root.tune(); } }
+
+	// The mixer's wallpaper slider (Controls.qml). While other sounds have the wallpaper lowered (Duck.qml)
+	// it shows how loud it really is, and moving it counts as your own say, as with any app's: the
+	// wallpaper goes to that volume and stays there.
+	function isLowered(n: var): bool {
+		return n.id in Duck.kept && !!n.audio && (n.name === "linux-wallpaperengine"
+			|| Number(n.properties["application.process.id"] || 0) === Quickshell.processId
+			|| clientPids[String(n.properties["client.id"] ?? "")] === Quickshell.processId);
+	}
+	readonly property real level: {
+		Duck.lowered; // kept has no signal of its own
+		const n = streams.find(n => isLowered(n));
+		return n ? n.audio.volume : Settings.sound;
+	}
+	function setLevel(v: real): void {
+		Settings.set("sound", v);
+		said(); // also when the saved volume was that already
+	}
+	function said(): void {
+		for (const n of streams) if (isLowered(n)) { n.audio.volume = Settings.sound; Duck.byHand(n, Settings.sound); }
+	}
 	Instantiator {
 		model: root.streams
 		delegate: Connections {

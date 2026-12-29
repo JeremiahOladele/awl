@@ -108,7 +108,7 @@ SettingsPage {
 	SettingRow {
 		setting: "sound"
 		title: "Wallpaper sound"
-		about: "How loud wallpapers that come with sound play. All the way down, silent."
+		about: "How loud wallpapers that come with sound play. All the way down, silent. While another sound has it lowered, the mixer's slider shows how loud it is, and moving that one brings it back."
 		from: 0
 		to: 1
 		step: 0.05
