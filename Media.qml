@@ -9,7 +9,7 @@ import QtQuick
 // What is playing, for the island (Island.qml) and the top panel's Media tab (MediaPage.qml):
 // apps' media players (MPRIS; Flare has one for its music and one for each tab that plays), but never a wallpaper's (Wallpaper Engine and the like:
 // scripts/media.py looks at who runs each player). The one that started playing last wins; a
-// paused one stays a minute, or while the island is hovered. A triple click on the island's
+// paused one stays a minute (on the island five seconds), or while the island is hovered. A triple click on the island's
 // picture hides it for that track; another track, or the same one started over, brings it back.
 Singleton {
 	id: root
@@ -18,6 +18,12 @@ Singleton {
 	property var pausedAt: ({}) // dbus name → when it last stopped playing
 	property string held: ""    // the player the hovered island shows: it stays while paused
 	readonly property int linger: 60000
+	readonly property int islandLinger: 5000
+	// How long it has been paused. (Just now, when it isn't written down yet)
+	function pausedFor(p: var): real {
+		const at = pausedAt[p.dbusName] ?? 0;
+		return at < (playedAt[p.dbusName] ?? 0) ? 0 : Date.now() - at;
+	}
 
 	readonly property var players: Mpris.players.values.filter(p => {
 		const k = root.known[p.dbusName];
@@ -27,15 +33,14 @@ Singleton {
 		return /wallpaper|mpvpaper|hidamari|komorebi/i.test([p.identity, p.desktopEntry, p.dbusName].join(" "));
 	}
 
-	property int tick: 0 // a paused player's minute is up
+	property int tick: 0 // a paused player's minute, or its time on the island, is up
 	readonly property var current: {
 		tick;
 		const playing = players.filter(p => p.isPlaying);
 		const latest = (a, b) => (playedAt[b.dbusName] ?? 0) - (playedAt[a.dbusName] ?? 0);
 		if (playing.length > 0) return playing.sort(latest)[0];
-		const now = Date.now();
 		const paused = players.filter(p => p.playbackState === MprisPlaybackState.Paused
-			&& (p.dbusName === held || now - (pausedAt[p.dbusName] ?? 0) < linger));
+			&& (p.dbusName === held || pausedFor(p) < linger));
 		return paused.sort(latest)[0] ?? null;
 	}
 
@@ -46,7 +51,14 @@ Singleton {
 	}
 	readonly property string currentKey: keyOf(current)
 	onCurrentKeyChanged: if (currentKey !== "" && currentKey !== hiddenKey) hiddenKey = ""
-	readonly property var shown: current && currentKey !== hiddenKey ? current : null
+	// What the island shows: paused, only for a few seconds, or until a moment after the pointer leaves it
+	readonly property var shown: {
+		tick;
+		if (!current || currentKey === hiddenKey) return null;
+		return current.isPlaying || current.dbusName === keeps || pausedFor(current) < islandLinger ? current : null;
+	}
+	property string keeps: "" // `held`, and a moment longer
+	Timer { id: letGo; interval: 1500; onTriggered: root.keeps = root.held }
 	function hide(p: var): void { hiddenKey = keyOf(p); }
 
 	// ---- The top panel's Media tab: the player picked there, else the one the island would
@@ -128,10 +140,14 @@ Singleton {
 		const t = Object.assign({}, p.isPlaying ? playedAt : pausedAt);
 		t[p.dbusName] = Date.now();
 		if (p.isPlaying) playedAt = t; else pausedAt = t;
-		if (!p.isPlaying) minute.restart();
+		if (!p.isPlaying) { minute.restart(); few.restart(); }
 	}
 	Timer { id: minute; interval: root.linger + 100; onTriggered: root.tick++ }
-	onHeldChanged: if (held === "") minute.restart()
+	Timer { id: few; interval: root.islandLinger + 50; onTriggered: root.tick++ }
+	onHeldChanged: {
+		if (held !== "") { letGo.stop(); keeps = held; }
+		else { letGo.restart(); minute.restart(); }
+	}
 
 	Instantiator {
 		model: Mpris.players

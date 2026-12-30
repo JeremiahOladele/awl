@@ -14,7 +14,8 @@ import QtQuick.Effects
 // Playing: the track's picture, then back, play/pause and forward. Hovering the picture puts the
 // track's name in place of the buttons. A click on the picture goes to the app it plays in; a
 // triple click hides the island for that track (another track, or the same one started over,
-// brings it back). Paused, it stays a minute. While the app it plays in is in front, it stays away:
+// brings it back). Paused, it goes after five seconds (or once the pointer leaves it), and comes back
+// when it plays again. While the app it plays in is in front, it stays away:
 // that app has its own controls.
 //
 // Lex (Voice.qml) comes before both: while it listens and thinks, and for a few seconds after, the
