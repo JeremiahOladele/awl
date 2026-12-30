@@ -6,8 +6,8 @@ import QtQuick
 // Moving the cursor over it pushes the dots gently aside. Used behind the side panel's "All up to
 // date!" (PanelPlay.qml).
 //
-// Its color goes by the wallpaper right behind each dot, so it stands out on any of them: light over
-// dark spots, dark over bright ones, leaning to the opposite hue.
+// Its color goes by what is right behind each dot, the wallpaper or an app over it (Backdrop.qml), so it
+// stands out on any of them: light over dark spots, dark over bright ones, leaning to the opposite hue.
 //
 // All of it is drawn and moved on the GPU (shaders/net.vert, net.frag): the mesh has a vertex
 // per dot, and the vertex shader moves each one from a few numbers set here: where the held dot sits,
@@ -98,8 +98,8 @@ Item {
 	}
 	ShaderEffectSource {
 		id: wallTexture
-		sourceItem: wall
-		width: wall.width; height: wall.height
+		sourceItem: Backdrop.picture ?? wall
+		width: sourceItem.width; height: sourceItem.height
 		visible: false
 		smooth: true
 	}
@@ -137,7 +137,7 @@ Item {
 		property real time: root.time
 		property real gap: root.gap
 		property real sway: root.sway
-		property real hasWall: wall.status === Image.Ready || root.glass.a > 0.99 ? 1 : 0
+		property real hasWall: Backdrop.picture || wall.status === Image.Ready || root.glass.a > 0.99 ? 1 : 0
 		property color ink: root.ink
 		property vector4d glass: Qt.vector4d(root.glass.r, root.glass.g, root.glass.b, root.glass.a) // (a color would come multiplied by its alpha)
 		property vector4d spot: root.spot

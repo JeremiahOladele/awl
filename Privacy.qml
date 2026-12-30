@@ -22,7 +22,9 @@ Singleton {
 	Connections {
 		target: Hyprland
 		function onRawEvent(event) {
-			if (event.name === "screencast") root.sharing = String(event.data).split(",")[0] === "1";
+			// (a window shared alone has no dots in it; awl itself reads windows so: BackdropEye.qml)
+			const [on, what] = String(event.data).split(",");
+			if (event.name === "screencast" && what !== "window") root.sharing = on === "1";
 		}
 	}
 	readonly property bool filmed: Clipper.recording || sharing

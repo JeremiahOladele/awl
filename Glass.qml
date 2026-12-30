@@ -67,7 +67,10 @@ Item {
 		property real goo: root.goo
 		property real bevel: Theme.bevel
 		property real refraction: Theme.refraction
-		property color tint: root.tint
+		// (a color comes to the shader multiplied by its alpha: right for the milk of frosted glass, but it
+		// made light liquid glass grey)
+		readonly property real dim: root.style === 2 ? 1 : root.tint.a
+		property vector4d tint: Qt.vector4d(root.tint.r * dim, root.tint.g * dim, root.tint.b * dim, root.tint.a)
 		property real style: root.style
 		property real sample_: root.sample ? 1 : 0
 		property real hasWallpaper: root.live ? (screenshot.hasContent ? 1 : 0) : wall.status === Image.Ready && wall.source != "" ? 1 : 0

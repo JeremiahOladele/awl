@@ -42,7 +42,7 @@ Singleton {
 	// Liquid glass is clear: it takes no color, only a touch of plain dark or light.
 	readonly property color base: liquid ? (light ? "#f4f4f6" : "#101013") : Settings.color
 	// For frosted not below 0.32: Hyprland stops blurring behind anything fainter than 0.3 there.
-	readonly property color tint: Qt.alpha(base, flat ? 1 : liquid ? 0.06 + 0.3 * (1 - Settings.clear) : 0.98 - 0.66 * Settings.clear)
+	readonly property color tint: Qt.alpha(base, flat ? 1 : Math.max(Backdrop.thicker, liquid ? 0.06 + 0.3 * (1 - Settings.clear) : 0.98 - 0.66 * Settings.clear))
 	// Extra darkness under text. Flat panels are one even color.
 	readonly property color shade: flat ? "transparent" : Qt.alpha(deep, liquid ? 0.42 : tint.a * 0.6)
 	readonly property color deep: light ? Qt.lighter(base, 1.12) : Qt.darker(base, 1.45) // for solid surfaces
@@ -50,11 +50,14 @@ Singleton {
 	readonly property color card: Qt.alpha(text, 0.075)
 	readonly property color cardEdge: Qt.alpha(text, 0.13)
 
-	// Writing turns dark on light glass: from its color, or for clear glass from the wallpaper.
+	// Writing turns dark on light glass: from its color, or for clear glass from the wallpaper. While a
+	// panel is out, from what is really behind it: an app may cover the wallpaper (Backdrop.qml).
 	readonly property color chosen: Settings.color
 	readonly property real brightness: 0.299 * chosen.r + 0.587 * chosen.g + 0.114 * chosen.b
 	readonly property real strength: flat ? 1 : 0.98 - 0.66 * Settings.clear
-	readonly property bool light: liquid ? Wallpapers.brightness > 0.66 : brightness * strength + 0.25 * (1 - strength) > 0.47
+	readonly property bool light: Backdrop.brightness < 0 ? lightAlone : lightOver(Backdrop.brightness)
+	readonly property bool lightAlone: lightOver(liquid ? Wallpapers.brightness : 0.25) // with no panel out
+	function lightOver(behind: real): bool { return liquid ? behind > 0.66 : brightness * strength + behind * (1 - strength) > 0.47; }
 	readonly property real bevel: 14
 	readonly property real refraction: 30
 

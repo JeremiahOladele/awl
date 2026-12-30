@@ -267,6 +267,27 @@ Scope {
 		// Clipper's box and window picker: under the border and the bar, in the screen's own units
 		ClipperPick { id: clipPick; anchors.fill: parent; screenName: root.screen.name }
 
+		// What is behind the panels that are out, so their writing shows on it (Backdrop.qml). Over a full
+		// screen app that is everything awl shows.
+		BackdropEye {
+			screen: root.screen
+			panels: {
+				const w = canvas.width, h = canvas.height, s = Theme.sides;
+				const out = [menu.glass, keySheet.glass, controls.glass, dash.glass, opening.glass, clipBar.glass, status.glass, pocket.glass, sidePanel.glass];
+				if (root.fullscreen) {
+					out.push(plate.glass, clipPill.glass);
+					if (!island.solid) out.push(island.glass);
+					if (edgeL.shown > 0) out.push(Qt.rect(0, 0, s.l, h));
+					if (edgeT.shown > 0) out.push(Qt.rect(0, 0, w, s.t));
+					if (edgeR.shown > 0) out.push(Qt.rect(w - s.r, 0, s.r, h));
+					if (edgeB.shown > 0) out.push(Qt.rect(0, h - s.b, w, s.b));
+				}
+				return w > 0 && h > 0 ? out.filter(b => b && b.width > 0 && b.height > 0 && b.x < w && b.y < h && b.x + b.width > 0 && b.y + b.height > 0)
+					.map(b => Qt.rect(b.x / w, b.y / h, b.width / w, b.height / h)) : [];
+			}
+			dock: root.fullscreen ? Qt.rect(0, 0, 0, 0) : Qt.rect(0, 0, Theme.sides.l / Math.max(1, canvas.width), 1)
+		}
+
 		// Everything below is laid out in awl's own units, whatever size it is shown at.
 		Scaled {
 			id: canvas
