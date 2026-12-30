@@ -65,6 +65,8 @@ rm -f "$p/airootfs/etc/systemd/system/multi-user.target.wants/iwd.service" \
 	"$p/airootfs/etc/systemd/system/multi-user.target.wants/livecd-talk.service" \
 	"$p/airootfs/etc/systemd/system/multi-user.target.wants/sshd.service"
 cp -a "$here/profile/." "$p/"
+# the boot menu's entries say awl
+sed -i 's/Arch Linux install medium/awl live and install/' "$p"/efiboot/loader/entries/*.conf "$p"/grub/*.cfg "$p"/syslinux/*.cfg
 cat "$p/packages.awl" >> "$p/packages.x86_64"
 rm "$p/packages.awl"
 sed "s|@REPO@|$work/repo|" "$p/pacman.extra.conf" >> "$p/pacman.conf"
