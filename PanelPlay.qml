@@ -5,9 +5,9 @@ import QtQuick
 // game goes back to the shelf; a run left behind waits, paused.
 //
 // Adding a game: put it in `games` below (its id, name, a line about it and its best score as
-// shown), and its item under "The games" with the same id, made like DinoRunner.qml: `active`
-// (on screen with the keys) and a `leave` signal. A card shows its picture from `picture` if there is
-// one, else the gamepad.
+// shown), and its item under "The games" with the same id, made like Snake.qml: `active`
+// (on screen with the keys) and a `leave` signal; and name it in `current`. A card shows its picture
+// from `picture` if there is one, else the gamepad.
 Item {
 	id: root
 	property bool shown: true // the panel is out, on this tab
@@ -15,7 +15,7 @@ Item {
 	property bool picking: false // the games shelf is out
 	property string game: "dino" // which one is played
 	readonly property bool wantsKeys: shown && playing
-	readonly property Item current: dino // the game with this id (one game so far)
+	readonly property Item current: game === "snake" ? snake : dino // the game with this id
 	onWantsKeysChanged: if (wantsKeys) current.forceActiveFocus()
 	onGameChanged: if (wantsKeys) current.forceActiveFocus()
 	onPlayingChanged: if (!playing) picking = false
@@ -28,6 +28,13 @@ Item {
 			about: "Jump the cacti, duck the birds",
 			best: Settings.dinoBest > 0 ? "Best " + String(Math.round(Settings.dinoBest * 0.025)).padStart(5, "0") : "Not played yet",
 			picture: "dino"
+		},
+		{
+			id: "snake",
+			name: "Snake",
+			about: "Eat, grow, don't bite yourself",
+			best: Settings.snakeBest > 0 ? "Best " + Settings.snakeBest + (Settings.snakeBest === 1 ? " apple" : " apples") : "Not played yet",
+			picture: "snake"
 		},
 	]
 	function play(which: string): void {
@@ -132,8 +139,14 @@ Item {
 								width: 108; height: 42
 								opacity: 0.85
 							}
+							SnakeArt {
+								visible: card.modelData.picture === "snake"
+								anchors.centerIn: parent
+								width: 108; height: 42
+								opacity: 0.9
+							}
 							Icon {
-								visible: card.modelData.picture !== "dino"
+								visible: !card.modelData.picture
 								anchors.centerIn: parent
 								name: "gamepad"; size: 30
 							}
@@ -180,6 +193,13 @@ Item {
 			anchors.fill: parent
 			visible: root.game === "dino"
 			active: root.wantsKeys && root.game === "dino"
+			onLeave: root.back()
+		}
+		Snake {
+			id: snake
+			anchors.fill: parent
+			visible: root.game === "snake"
+			active: root.wantsKeys && root.game === "snake"
 			onLeave: root.back()
 		}
 		Rectangle {
