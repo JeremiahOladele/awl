@@ -21,7 +21,8 @@ import QtQuick
 //   - A lowered app whose volume you change yourself stays at that volume, and nothing playing then lowers
 //     it again until it's really over (the call hung up, the game closed: see mine). Something new that
 //     starts to play may.
-//   - The switch in the bar (DuckPill.qml) leaves everything alone for as long: see letBe.
+//   - The switch in the bar (DuckPill.qml) leaves everything alone, whatever starts to play meanwhile, until
+//     it's switched back or all of it is over: see letBe.
 Singleton {
 	id: root
 
@@ -143,11 +144,17 @@ Singleton {
 			loudApps = [...new Set(keep.map(s => key(s)))];
 			loudName = nameOf(keep.find(s => rank(s) === Math.min(...keep.map(k => rank(k)))));
 			why = reason;
+			if (loudApps.some(a => !letBe[a]) && Object.keys(letBe).length) { // the switch is on: these count too
+				letBe = Object.assign({}, letBe, Object.fromEntries(loudApps.map(a => [a, true])));
+				saveMine();
+			}
 			loud = ids;
 		}
 	}
 	Timer { id: settle; interval: 650; onTriggered: root.decide() }
-	Timer { id: letGo; interval: 1800; onTriggered: { root.loudApps = []; root.why = ""; root.loud = []; } }
+	Timer { id: letGo; interval: 1800; onTriggered: { root.loud = []; root.forgetLoud(); } }
+	// not before the volumes are back up: until then free() still needs to know who played
+	function forgetLoud(): void { if (!loud.length && depth === 0) { loudApps = []; why = ""; } }
 	Timer { running: Settings.duckAuto && root.playing.length > 1; repeat: true; interval: 1000; onTriggered: root.decide() } // "since" ripens
 
 	// ---- lowering and bringing back
@@ -183,11 +190,14 @@ Singleton {
 	// and a call for each time it reconnects.
 	// app → the apps it isn't lowered for: you set its volume yourself while they played
 	property var mine: ({})
-	// apps that lower nothing for now: the switch in the bar (DuckPill.qml)
+	// The switch in the bar (DuckPill.qml): with anything in here, nothing is lowered. It holds the apps
+	// that would have lowered something since it was switched, only to know when it's over. (It used to
+	// spare the music from just the apps playing at that moment: Claude's next answer lowered it again.)
 	property var letBe: ({})
-	// Both hold until that app is really done, its last stream gone for `over` seconds: the call hung up,
-	// the game closed. A pause, a quiet moment or another window in front doesn't end them.
-	property int over: Number(Quickshell.env("AWL_DUCK_OVER") || 20)
+	// `mine` holds until that app is really done, its last stream gone for `over` seconds: the call hung up,
+	// the game closed. The switch, until all of its apps are. A pause, a quiet moment (Claude's sound goes
+	// away between answers) or another window in front doesn't end them.
+	property int over: Number(Quickshell.env("AWL_DUCK_OVER") || 300)
 	property var gone: ({}) // app → when its last stream went
 	function nodeKey(n: var): string {
 		const p = n.properties;
@@ -218,7 +228,7 @@ Singleton {
 	}
 	// awl's own sliders say so (Controls.qml, MediaPage.qml); any other mixer's is noticed in apply()
 	function byHand(n: var, v: real): void { if (n.id in kept) choose(n, v); }
-	readonly property bool leaving: owner === 0 && loudApps.length > 0 && loudApps.every(a => letBe[a])
+	readonly property bool leaving: owner === 0 && Object.keys(letBe).length > 0
 	// for the bar: something is lowered, or would be without the switch
 	readonly property bool switchable: owner === 0 && loud.length > 0 && (leaving || lowered > 0)
 	property string loudName: "" // the first of them, as it's called
@@ -240,18 +250,17 @@ Singleton {
 		onTriggered: root.sweep()
 	}
 	function sweep(): void {
-		const here = streams.map(n => nodeKey(n)), now = Date.now(), done = [];
-		for (const a of new Set(Object.keys(letBe).concat(...Object.values(mine)))) {
-			if (a.startsWith("#") ? a === "#" + owner : here.includes(a)) { delete gone[a]; continue; }
-			if (!(a in gone)) gone[a] = now;
-			if (now - gone[a] >= over * 1000) { done.push(a); delete gone[a]; }
-		}
-		if (!done.length) return;
-		const m = {}, l = {};
-		for (const k in mine) { const rest = mine[k].filter(a => !done.includes(a)); if (rest.length) m[k] = rest; }
-		for (const a in letBe) if (!done.includes(a)) l[a] = true;
-		mine = m; letBe = l;
-		saveMine();
+		const here = streams.map(n => nodeKey(n)), now = Date.now(), waiting = {};
+		for (const a of new Set(Object.keys(letBe).concat(...Object.values(mine))))
+			if (!(a.startsWith("#") ? a === "#" + owner : here.includes(a))) waiting[a] = gone[a] ?? now;
+		gone = waiting;
+		const done = a => a in waiting && now - waiting[a] >= over * 1000;
+		const m = {}, held = Object.keys(letBe);
+		for (const k in mine) { const rest = mine[k].filter(a => !done(a)); if (rest.length) m[k] = rest; }
+		const mineEnds = JSON.stringify(m) !== JSON.stringify(mine), switchEnds = held.length > 0 && held.every(done);
+		if (mineEnds) mine = m;
+		if (switchEnds) letBe = {};
+		if (mineEnds || switchEnds) saveMine();
 	}
 	// kept while you're logged in, so the shell restarting doesn't forget them
 	FileView {
@@ -286,15 +295,17 @@ Singleton {
 		n.audio.volume = v;
 		wrote[n.id] = Date.now();
 	}
-	onDepthChanged: apply()
+	onDepthChanged: { apply(); forgetLoud(); }
 	onLoudChanged: apply()
 	onMineChanged: apply()
 	onStreamsChanged: {
 		const ids = {}, now = Date.now();
 		for (const n of streams) ids[n.id] = n;
+		const had = Object.keys(kept).length;
 		for (const about of [kept, lastSet, wrote, seen, fixed]) for (const id in about) if (!ids[id] || ids[id] !== objects[id]) delete about[id];
 		for (const n of streams) if (!(n.id in seen)) seen[n.id] = now;
 		objects = ids;
+		if (Object.keys(kept).length < had) save(); // or a restart would wait for a stream that's gone
 		young.restart();
 	}
 	// A new stream is left a moment first: WirePlumber is still giving it the volume it remembers

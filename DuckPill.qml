@@ -1,11 +1,11 @@
 import QtQuick
 
 // Above the dock's clock while a call, a game or a video has the other sounds lowered (Duck.qml). A click
-// leaves them alone until it's over, and another click lowers them again.
+// leaves them alone until it's over, whatever else starts to play, and another click lowers them again.
 Rectangle {
 	id: root
 	readonly property var hint: !hit.containsMouse ? null : Duck.leaving
-		? { title: "Other sounds left alone", detail: "Click to lower them again" }
+		? { title: "Other sounds left alone", detail: "Whatever plays, until it's over. Click to lower them again" }
 		: { title: Duck.loudName && Duck.loudName !== "this" ? `Lowered for ${Duck.loudName}` : "Other sounds lowered", detail: "Click to leave them alone until it's over" }
 	width: 40
 	height: 40
