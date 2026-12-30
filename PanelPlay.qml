@@ -57,7 +57,7 @@ Item {
 			Text {
 				anchors.horizontalCenter: parent.horizontalCenter
 				text: "All up to date!"
-				color: Theme.textDim
+				color: Theme.text
 				font.pixelSize: 16
 			}
 			PillButton {

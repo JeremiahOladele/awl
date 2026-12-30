@@ -6,7 +6,10 @@ import QtQuick
 // Moving the cursor over it pushes the dots gently aside. Used behind the side panel's "All up to
 // date!" (PanelPlay.qml).
 //
-// All of it is drawn and moved on the GPU (shaders/cloth.vert, cloth.frag): the mesh has a vertex
+// Its color goes by the wallpaper right behind each dot, so it stands out on any of them: light over
+// dark spots, dark over bright ones, leaning to the opposite hue.
+//
+// All of it is drawn and moved on the GPU (shaders/net.vert, net.frag): the mesh has a vertex
 // per dot, and the vertex shader moves each one from a few numbers set here: where the held dot sits,
 // how far it is pulled, the cursor and the time. Here only the pull itself moves, as one weight on a
 // spring in water. While nothing is touched it redraws about 30 times a second, for the current; not
@@ -15,15 +18,19 @@ Item {
 	id: root
 	property bool active: true // on screen: it may move
 	property real gap: 22 // between dots
-	property color ink: Theme.text
-	property color hot: Theme.slider // stretched dots lean toward this
+	property color ink: Theme.text // without a wallpaper to go by
+	property color glass: { // what lies between the wallpaper and the cloth: the glass, and the card on it
+		const g = Theme.tint, c = Theme.card, a = c.a + g.a * (1 - c.a);
+		const mix = (over, under) => (over * c.a + under * g.a * (1 - c.a)) / Math.max(a, 0.001);
+		return Qt.rgba(mix(c.r, g.r), mix(c.g, g.g), mix(c.b, g.b), a);
+	}
 
 	// ---- the feel of the water ----
-	readonly property real drag: 0.88 // how much speed is kept each frame
-	readonly property real home: 0.012 // how hard the pull drifts back once let go
+	readonly property real drag: 0.905 // how much speed is kept each frame
+	readonly property real home: 0.014 // how hard the pull drifts back once let go
 	readonly property real follow: 0.12 // how fast a held dot catches up with the cursor
 	readonly property real sway: 1.8 // how far the current rocks the dots
-	readonly property real reach: 5 // how far a held dot can go, in dots: then it stops, however far the cursor goes
+	readonly property real reach: 8 // how far a held dot can go, in dots: it gives less and less on the way there, like rubber
 
 	readonly property int across: Math.max(1, Math.floor(width / gap)) // spaces between dots
 	readonly property int down: Math.max(1, Math.floor(height / gap))
@@ -42,11 +49,14 @@ Item {
 		if (holding) {
 			let want = Qt.vector2d(Math.max(0, Math.min(width, cursor.x)) - field.x - grabAt.x,
 				Math.max(0, Math.min(height, cursor.y)) - field.y - grabAt.y);
-			// no further than `reach`, and less near the held edges, so it never pulls into a long line
+			// never past `reach`, and less near the held edges, so it doesn't pull into a long line
 			const edge = Math.min(grabAt.x - gap, (across + 1) * gap - grabAt.x, grabAt.y - gap, (down + 1) * gap - grabAt.y);
-			const most = Math.min(gap * reach, gap + Math.max(0, edge) * 1.2);
+			const most = Math.min(gap * reach, gap + Math.max(0, edge));
 			const far = Math.hypot(want.x, want.y);
-			if (far > most) want = Qt.vector2d(want.x * most / far, want.y * most / far);
+			if (far > 0) {
+				const give = most * Math.tanh(far / most) / far;
+				want = Qt.vector2d(want.x * give, want.y * give);
+			}
 			const next = Qt.vector2d(pull.x + (want.x - pull.x) * follow, pull.y + (want.y - pull.y) * follow);
 			speed = Qt.vector2d(next.x - pull.x, next.y - pull.y);
 			pull = next;
@@ -73,6 +83,41 @@ Item {
 		onTriggered: root.step(0.033)
 	}
 
+	// ---- the wallpaper behind it, tiny: that blurs it as the glass does ----
+	readonly property var wallpaper: Wallpapers.current
+	Image {
+		id: wall
+		width: 32; height: Math.max(1, Math.round(32 * root.Window.height / Math.max(1, root.Window.width)))
+		visible: false
+		source: root.wallpaper ? "file://" + (root.wallpaper.picture || root.wallpaper.still || root.wallpaper.thumb || "") : ""
+		sourceSize.width: 256
+		retainWhileLoading: true
+		fillMode: Image.PreserveAspectCrop // as on the screen
+		asynchronous: true
+		mipmap: true
+	}
+	ShaderEffectSource {
+		id: wallTexture
+		sourceItem: wall
+		width: wall.width; height: wall.height
+		visible: false
+		smooth: true
+	}
+	// where the cloth is on the screen
+	property vector4d spot: Qt.vector4d(0, 0, 0, 0)
+	function place(): void {
+		const w = root.Window.width, h = root.Window.height;
+		if (w <= 0 || h <= 0) return;
+		const a = field.mapToItem(null, 0, 0), b = field.mapToItem(null, 100, 100);
+		spot = Qt.vector4d(a.x / w, a.y / h, (b.x - a.x) / 100 / w, (b.y - a.y) / 100 / h);
+	}
+	onActiveChanged: if (active) place()
+	onWidthChanged: Qt.callLater(place)
+	onHeightChanged: Qt.callLater(place)
+	Window.onWidthChanged: Qt.callLater(place)
+	Window.onHeightChanged: Qt.callLater(place)
+	Component.onCompleted: Qt.callLater(place)
+
 	ShaderEffect {
 		id: field
 		// one space more than the dots on every side, so the edge dots are drawn whole
@@ -81,8 +126,8 @@ Item {
 		x: (root.width - width) / 2
 		y: (root.height - height) / 2
 		mesh: GridMesh { resolution: Qt.size(root.across + 2, root.down + 2) }
-		vertexShader: Qt.resolvedUrl("shaders/cloth.vert.qsb")
-		fragmentShader: Qt.resolvedUrl("shaders/cloth.frag.qsb")
+		vertexShader: Qt.resolvedUrl("shaders/net.vert.qsb")
+		fragmentShader: Qt.resolvedUrl("shaders/net.frag.qsb")
 		blending: true
 		property vector2d grid: Qt.vector2d(root.across, root.down)
 		property vector2d grab: root.grabAt
@@ -92,8 +137,11 @@ Item {
 		property real time: root.time
 		property real gap: root.gap
 		property real sway: root.sway
+		property real hasWall: wall.status === Image.Ready || root.glass.a > 0.99 ? 1 : 0
 		property color ink: root.ink
-		property color hot: root.hot
+		property vector4d glass: Qt.vector4d(root.glass.r, root.glass.g, root.glass.b, root.glass.a) // (a color would come multiplied by its alpha)
+		property vector4d spot: root.spot
+		property var wall: wallTexture
 	}
 
 	MouseArea {
