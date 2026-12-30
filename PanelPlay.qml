@@ -2,7 +2,8 @@ import QtQuick
 
 // The side panel's notifications, when there are none: "All up to date!" over a sheet of dots you
 // can grab and pull like cloth (ClothField.qml). Games opens the games shelf, where you pick one to play. × or Escape in a
-// game goes back to the shelf; a run left behind waits, paused.
+// game goes back to the shelf; a run left behind waits, paused. Around New Year (Party.qml) the net makes
+// way for a night sky to send fireworks up in (FireworksPage.qml).
 //
 // Adding a game: put it in `games` below (its id, name, a line about it and its best score as
 // shown), and its item under "The games" with the same id, made like Snake.qml: `active`
@@ -56,9 +57,19 @@ Item {
 
 		ClothField {
 			anchors { fill: parent; margins: -2 }
-			active: root.shown && home.visible
+			active: root.shown && home.visible && !Party.on
+			visible: !Party.on
+		}
+		Loader {
+			anchors.fill: parent
+			active: Party.on
+			sourceComponent: FireworksPage {
+				active: root.shown && home.visible
+				onGames: root.picking = true
+			}
 		}
 		Column {
+			visible: !Party.on
 			anchors { centerIn: parent; verticalCenterOffset: -12 }
 			spacing: 14
 			Text {

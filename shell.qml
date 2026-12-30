@@ -143,6 +143,12 @@ ShellRoot {
 	Idle { id: idle }
 	Power { id: power; idle: idle; here: root.here }
 	GamePower { low: power.low; saving: power.saving }
+	NewYear { id: newYear; free: idle.screensOn && !Lock.locked && !Mode.gaming } // fireworks as the year turns
+	IpcHandler {
+		target: "newyear"
+		function now(): void { const d = new Date(); newYear.show(d.getFullYear() + (d.getMonth() > 5 ? 1 : 0)); }
+		function page(on: bool): void { Party.preview = on; } // the side panel's, any day
+	}
 	// qs -p ~/.config/quickshell/awl/shell.qml ipc call lock now
 	IpcHandler {
 		target: "lock"

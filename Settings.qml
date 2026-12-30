@@ -55,6 +55,7 @@ Singleton {
 	readonly property alias lyricsOver: adapter.lyricsOver // over every app, full screen ones too, not only on the wallpaper
 	readonly property alias dinoBest: adapter.dinoBest // Dino Runner's best, as the game counts it (its distance run)
 	readonly property alias snakeBest: adapter.snakeBest // Snake's: the most apples eaten in a run
+	readonly property alias newYearSeen: adapter.newYearSeen // the last year whose fireworks were shown (NewYear.qml)
 	// Changing wallpapers (WallpaperView.qml): how the new one comes in ("shapes", "circle", "fade" or
 	// "instant"), in how many seconds, and whether the shape turns as it grows
 	readonly property alias wallSwap: adapter.wallSwap
@@ -189,6 +190,7 @@ Singleton {
 			property bool lyricsOver: false
 			property real dinoBest: 0
 			property int snakeBest: 0
+			property int newYearSeen: 0
 			property string wallSwap: "shapes"
 			property real wallSwapTime: 0.9
 			property bool wallSpin: true
