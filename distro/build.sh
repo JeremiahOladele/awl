@@ -79,8 +79,22 @@ install -Dm644 "$top/icons/awl-settings.svg" "$p/airootfs/usr/share/awl-installe
 [ -z "${AWL_ISO_PROFILE_ONLY:-}" ] || { echo "Profile ready: $p"; exit 0; }
 
 echo "== 3. the image (sudo)"
-sudo rm -rf "$work/iso"
+# While it installs, the image's folder has this computer's own /dev, /sys and firmware settings mounted
+# in it. A build that was cut off can leave them there, and erasing the folder would erase them too.
+clear_iso() {
+	local real left
+	real=$(realpath -m "$work/iso")
+	left=$(findmnt -rn -o TARGET | awk -v d="$real/" 'index($0, d) == 1')
+	if [ -n "$left" ]; then
+		echo "Stopped: a build is still running, or one that was cut off left these mounted:" >&2
+		echo "$left" >&2
+		echo "Restart the computer (that lets go of them), then run this again." >&2
+		exit 1
+	fi
+	sudo rm -rf --one-file-system "$work/iso"
+}
+clear_iso
 sudo mkarchiso -v -w "$work/iso" -o "$out" "$p"
-sudo rm -rf "$work/iso"
+clear_iso
 ls -lh "$out"/*.iso
 echo "Done. Try it in a virtual machine:  distro/try.sh"
