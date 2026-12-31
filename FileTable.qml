@@ -539,7 +539,7 @@ Item {
 			Row {
 				width: root.nameWidth
 				spacing: 10
-				FileThumb { width: 28; height: 28; thumb: line.model.thumb; kind: line.model.kind; ext: line.model.ext }
+				FileThumb { width: 28; height: 28; thumb: line.model.thumb; kind: line.model.kind; ext: line.model.ext; runs: line.model.runs }
 				Column {
 					width: root.nameWidth - 38
 					topPadding: line.model.snippet ? 0 : 6
@@ -663,6 +663,7 @@ Item {
 					thumb: cell.model.thumb
 					kind: cell.model.kind
 					ext: cell.model.ext
+					runs: cell.model.runs
 				}
 				opacity: cell.model.binned > 0 ? 0.45 : 1
 				Text {

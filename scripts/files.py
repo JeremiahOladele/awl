@@ -2637,6 +2637,7 @@ def rule_words(r):
 def file_row(db, r, tagmap):
     return {"id": r["id"], "name": r["name"], "ext": r["ext"], "kind": r["kind"], "size": r["size"], "mtime": r["mtime"],
             "score": r["score"], "last": r["last"] or 0, "thumb": r["thumb"] or "", "path": r["path"],
+            "runs": not r["binned"] and programs.is_script(r["path"], r["size"], r["mtime"]),
             "tags": tagmap.get(r["id"], []), "binned": r["binned"] or 0, "origin": r["origin"] or ""}
 
 
@@ -3013,6 +3014,9 @@ VIEW_DOCS = {"docx", "odt", "xlsx", "ods", "pptx", "odp", "epub"}
 RUNS = {"exe", "msi", "appimage", "run", "bin", "jar", "com", "bat", "cmd", "x86_64"}  # never started by a double click
 
 
+STARTS = ("program", "appimage", "script")  # opened: Files Plus asks whether to run them
+
+
 def looks_like_text(path):
     try:
         with open(path, "rb") as f:
@@ -3042,7 +3046,7 @@ def program_of(db, path):
     except OSError:
         return None
     added = bool(programs.shortcut_of(path))
-    return dict(what, name=programs.nice_name(path), added=added,
+    return dict(what, name=programs.nice_name(path), file=os.path.basename(path), added=added,
                 known=added or (setting(db, "ranPrograms") or {}).get(path) == [st.st_size, int(st.st_mtime)])
 
 
@@ -3075,6 +3079,7 @@ def file_details(db, fid):
     out["view"] = view_of(r["path"], r["ext"], r["kind"], r["size"], json.loads(r["meta"] or "{}")) if not r["binned"] else ""
     out["meta"] = json.loads(r["meta"] or "{}")
     out["program"] = program_of(db, r["path"]) if not r["binned"] else None
+    out["sets"] = not r["binned"] and not out["program"] and programs.look(r["path"])["sets"]
     out["seen"] = r["seen"] or ""
     out["read"] = r["state"]
     out["uses"] = {k: n for k, n in db.execute("select kind, count(*) from events where file=? group by kind", (fid,))}
@@ -3536,7 +3541,7 @@ def answer_one(db, req):
             return {"ok": True}
         note_use(db, path[0], "here")
         program = None if req.get("here") else program_of(db, path["path"])
-        if program and program["kind"] in ("program", "appimage"):
+        if program and program["kind"] in STARTS and not (program["kind"] == "script" and program["why"]):
             return {"program": program}
         if req.get("here") or view_of(path["path"], path["ext"], path["kind"], path["size"], json.loads(path["meta"] or "{}")) or path["ext"] in RUNS or archive.end_of(path["path"]):
             return {"ok": True}
@@ -3553,7 +3558,7 @@ def answer_one(db, req):
         if r["binned"]:
             return {"error": "It's in the recycle bin. Recover it to open it."}
         program = program_of(db, r["path"])
-        if program and program["kind"] in ("program", "appimage"):
+        if program and program["kind"] in STARTS and not (program["kind"] == "script" and (program["why"] or req.get("read"))):
             return {"program": program}
         apps, _ = apps_for(r["path"])
         if not apps and program:

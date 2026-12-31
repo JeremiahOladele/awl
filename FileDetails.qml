@@ -72,6 +72,7 @@ Item {
 				thumb: root.file?.thumb ?? ""
 				kind: root.file?.kind ?? "other"
 				ext: root.file?.ext ?? ""
+				runs: root.file?.runs ?? false
 				fit: true
 				MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.app.open(root.file.id) }
 			}
@@ -89,6 +90,8 @@ Item {
 						if (!f) return "";
 						const m = f.meta ?? {};
 						const parts = [(f.ext ? f.ext.toUpperCase() + " " : "") + FilesLook.kind(f.kind).name.toLowerCase(), FilesLook.size(f.size)];
+						if (f.runs) parts.push("a script you can run");
+						else if (f.sets) parts.push("only sets variables, nothing to run");
 						if (m.w) parts.push(m.w + " × " + m.h);
 						if (m.duration) parts.push(FilesLook.time(m.duration));
 						if (m.pages) parts.push(m.pages + (m.pages === 1 ? " page" : " pages"));

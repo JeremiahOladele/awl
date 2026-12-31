@@ -26,13 +26,15 @@ APPS = os.path.join(DATA, "applications")
 ICONS = os.path.join(DATA, "awl", "program-icons")
 MACHINES = {"x86_64": {62, 3}, "aarch64": {183}, "i686": {3}}
 CHIPS = {3: "32-bit Intel", 40: "32-bit ARM", 62: "Intel and AMD", 183: "ARM", 243: "RISC-V"}
-SCRIPTS = {"sh": "sh", "bash": "bash", "fish": "fish", "zsh": "zsh"}  # run by their ending, without a first line saying how
+SHELLS = {"sh": "sh", "bash": "bash", "fish": "fish", "zsh": "zsh"}
+SCRIPTS = {**SHELLS, "py": "python3", "pyw": "python3"}  # run by their ending, without a first line saying how
 
 
 def look(path):
     """What kind of program a file is: {"kind": "program", "appimage", "script", "windows" or "", "why":
-    why it can't run here, or ""}. Only its first bytes count, not its name."""
-    out = {"kind": "", "why": ""}
+    why it can't run here, or "", "sets": True for a shell file that only sets variables, which is for
+    other scripts to read: running it does nothing}. What is in it counts more than its name."""
+    out = {"kind": "", "why": "", "sets": False}
     name = os.path.basename(path).lower()
     try:
         with open(path, "rb") as f:
@@ -42,10 +44,81 @@ def look(path):
     except OSError:
         return out
     if head[:2] == b"MZ" and name.endswith((".exe", ".msi", ".com")) or head[:4] == b"\xd0\xcf\x11\xe0" and name.endswith(".msi"):
-        return {"kind": "windows", "why": "This is a Windows program, so it doesn't run here by itself. See if there's a Linux version of it."}
-    if head[:2] == b"#!" or name.rpartition(".")[2] in SCRIPTS and b"\0" not in head:
-        out["kind"] = "script"
+        return {**out, "kind": "windows", "why": "This is a Windows program, so it doesn't run here by itself. See if there's a Linux version of it."}
+    return script(path, head, name.rpartition(".")[2], out)
+
+
+def script(path, head, ending, out):
+    """A script to run, or one that is only read by others: a shell file with nothing but variables in it,
+    or a part of a Python program."""
+    says = head[:2] == b"#!"  # its first line says what runs it
+    if b"\0" in head or not says and ending not in SCRIPTS:
+        return out
+    try:
+        with open(path, "rb") as f:
+            data = f.read(1 << 18)
+    except OSError:
+        return out
+    if b"\0" in data:
+        return out
+    text = data.decode("utf-8", "replace")
+    first = text.partition("\n")[0]
+    if ending in SHELLS and only_sets(text):
+        out["sets"] = True
+        return out
+    if ending in ("py", "pyw") and not says and not re.search(r"^if\s+__name__\s*==\s*['\"]__main__['\"]", text, re.M):
+        return out
+    out["kind"] = "script"
+    if first.endswith("\r") and (says or ending in SHELLS):
+        out["why"] = "It was saved the Windows way (its lines end differently), so it doesn't run here. Save it with Linux line endings (LF) in a code editor first."
     return out
+
+
+def only_sets(text):
+    """Whether a shell script does nothing but set variables (export JAVA_HOME=...). In doubt, no."""
+    some = False
+    for line in text.replace("\\\n", " ").splitlines():
+        words = shlex.shlex(line, posix=True, punctuation_chars=True)
+        words.whitespace_split = True
+        try:
+            words = list(words)
+        except ValueError:  # a quote that goes on in the next line
+            return False
+        part = []
+        for w in words + [";"]:
+            if w != ";":
+                part.append(w)
+                continue
+            if not part:
+                continue
+            if part[0] == "set" and len(part) > 1 and re.fullmatch(r"[-+][A-Za-z]+", part[1]):  # set -e, or fish's set -gx NAME ...
+                some = some or bool(re.fullmatch(r"-[gxUl]+", part[1]) and len(part) > 2)
+            elif part[0] in ("export", "declare", "typeset", "readonly", "unset", "local"):
+                if not all(re.fullmatch(r"-\w+|[A-Za-z_]\w*(\+?=.*)?", p, re.S) for p in part[1:]):
+                    return False
+                some = some or part[0] != "unset"
+            elif all(re.match(r"[A-Za-z_]\w*\+?=", p) for p in part):
+                some = True
+            else:
+                return False
+            part = []
+    return some
+
+
+_scripts = {}  # path: ((size, changed), whether it's a script to run)
+
+
+def is_script(path, size, changed):
+    """For the mark on scripts in a list: remembered until the file changes."""
+    if path.rpartition(".")[2].lower() not in SCRIPTS:
+        return False
+    old = _scripts.get(path)
+    if not old or old[0] != (size, changed):
+        what = look(path)
+        if len(_scripts) > 20000:
+            _scripts.clear()
+        old = _scripts[path] = ((size, changed), what["kind"] == "script" and not what["why"])
+    return old[1]
 
 
 def elf(f, head, name, out):
@@ -111,7 +184,7 @@ def command_of(path, kind):
     """What starts it: (command, extra environment)"""
     if kind == "script":
         with open(path, "rb") as f:
-            if f.read(2) != b"#!":
+            if f.read(2) != b"#!":  # (one that starts with it says itself what runs it)
                 return [SCRIPTS.get(path.rpartition(".")[2].lower(), "sh"), path], {}
     if kind == "appimage" and wants_fuse(path):
         return [path], {"APPIMAGE_EXTRACT_AND_RUN": "1"}

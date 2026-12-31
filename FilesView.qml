@@ -191,7 +191,7 @@ AppWindow {
 	function shape(f: var): var {
 		return { fid: f.id, name: f.name, ext: f.ext, kind: f.kind, size: f.size, mtime: f.mtime, score: f.score,
 			last: f.last, thumb: f.thumb, path: f.path, tagsJson: JSON.stringify(f.tags), found: f.found ?? "", snippet: f.snippet ?? "",
-			binned: f.binned ?? 0, origin: f.origin ?? "", day: day(f) };
+			binned: f.binned ?? 0, origin: f.origin ?? "", day: day(f), runs: !!f.runs };
 	}
 	// The heading a file goes under when the list is sorted by a date: Today, Yesterday, This week…
 	function day(f: var): string {
@@ -480,11 +480,11 @@ AppWindow {
 		const runs = program && !program.why ? program : null, script = program?.kind === "script";
 		menu.open([
 			runs && !script && { text: "Run", icon: "play", keys: "Enter", act: () => root.open(fid, false) },
-			one && (!runs || script) && { text: "Open", icon: "play", keys: "Enter", act: () => root.open(fid, false) },
-			runs && { text: "Run in a terminal", icon: "code", act: () => runner.inTerminal(fid) },
+			runs && { text: "Run in a terminal", icon: script ? "play" : "code", keys: script ? "Enter" : "", act: () => runner.inTerminal(fid) },
+			one && (!runs || script) && { text: runs ? "Look at it" : "Open", icon: runs ? "eye" : "play", keys: runs ? "" : "Enter", act: () => root.open(fid, !!runs) },
 			runs && !runs.added && { text: "Add to the Start menu…", icon: "plus", act: () => runner.add(fid, runs) },
 			runs?.added && { text: "Remove from the Start menu", icon: "close", act: () => runner.remove(fid, runs) },
-			one && (!runs || script) && { text: "Open in its usual app", icon: "open", act: () => root.openInApp(fid) },
+			one && (!runs || script) && { text: "Open in its usual app", icon: "open", act: () => root.openInApp(fid, true) },
 			one && folderHere !== up && { text: "Show in its folder", icon: "folder", act: () => root.revealPath(row.path) },
 			"-",
 			archives && { text: "Extract here", icon: "box", act: () => root.extract(paths, "", "") },
@@ -596,14 +596,15 @@ AppWindow {
 	}
 	// gio, not xdg-open: outside KDE, xdg-open judges a file by what is in it, so a note (.nt) looks like a zip
 	function outside(path: string): void { Quickshell.execDetached(["gio", "open", path]); }
-	function openInApp(fid: int): void {
-		backend.ask("open-app", { file: fid }, m => {
+	// `read`: a script too opens in its app, a text editor, rather than asking to run it
+	function openInApp(fid: int, read: bool): void {
+		backend.ask("open-app", { file: fid, read: read }, m => {
 			if (m.error) root.say(m.error);
 			else if (m.program) runner.ask(fid, m.program);
 			else root.say(`Opening in ${m.app}`);
 		});
 	}
-	function runs(file: var): bool { return !!file?.program && !file.program.why && file.program.kind !== "script"; }
+	function runs(file: var): bool { return !!file?.program && !file.program.why ; }
 	function openWith(app: string): void { backend.ask("open-with", { file: picked, app: app }, m => { if (m.error) root.say(m.error); }); }
 	// Deleting moves a file to the recycle bin: it keeps its tags, links and prominence until it is deleted for good.
 	function toBin(fid: int): void { binMany([fid]); }
@@ -812,7 +813,7 @@ AppWindow {
 				icon: "play"
 				strong: true
 				enabled: root.picked >= 0 && !root.many
-				onClicked: root.openInApp(root.picked)
+				onClicked: root.openInApp(root.picked, false)
 			}
 			Item { width: 4; height: 1 }
 			Flat { id: withButton; text: "Open with"; icon: "open"; enabled: root.file !== null && !root.many; onClicked: withMenu.ask() }

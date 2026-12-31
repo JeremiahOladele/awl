@@ -79,7 +79,7 @@ Item {
 			radius: 10
 			color: "transparent"
 			border { width: model.fid === root.file?.id ? 2 : 0; color: Theme.slider }
-			FileThumb { anchors { fill: parent; margins: 3 } thumb: parent.model.thumb; kind: parent.model.kind; ext: parent.model.ext }
+			FileThumb { anchors { fill: parent; margins: 3 } thumb: parent.model.thumb; kind: parent.model.kind; ext: parent.model.ext; runs: parent.model.runs }
 			MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.app.open(parent.model.fid) }
 		}
 	}
@@ -404,7 +404,7 @@ Item {
 					anchors.horizontalCenter: parent.horizontalCenter
 					spacing: 8
 					PillButton { visible: !root.file?.program?.added; text: "Add to the Start menu"; icon: "plus"; onClicked: root.app.runner.add(root.file.id, root.file.program) }
-					PillButton { text: "Run"; icon: "play"; strong: true; onClicked: root.app.openInApp(root.file.id) }
+					PillButton { text: "Run"; icon: "play"; strong: true; onClicked: root.app.openInApp(root.file.id, false) }
 				}
 				PillButton { visible: !root.app.noApp && !root.file?.program; anchors.horizontalCenter: parent.horizontalCenter; text: "Open in its usual app"; icon: "open"; strong: true; onClicked: root.app.outside(root.file.path) }
 			}
