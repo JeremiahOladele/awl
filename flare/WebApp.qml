@@ -146,6 +146,7 @@ Window {
 				property int foundAt: 0
 				property var pendingSave: null
 				property var fillOffer: null
+				property var picked: null
 				property real pageZoom: 1
 				// drawn at full size inside the scaled window, so pages stay sharp at any size
 				width: parent.width * root.browser.k

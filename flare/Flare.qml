@@ -166,9 +166,57 @@ Window {
 		const say = (kind, d) => console.debug(T + JSON.stringify(Object.assign({ kind, host: location.hostname, top: window === window.top }, d || {})));
 		const seen = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
 		const texty = i => /^(text|email|tel)?$/i.test(i.type);
-		const isUser = i => i instanceof HTMLInputElement && texty(i) && (/username|email/i.test(i.autocomplete)
+		const isUser = i => i instanceof HTMLInputElement && texty(i) && (i.type === 'email' || /username|email/i.test(i.autocomplete)
 			|| /user|email|login|account|identifier|mail/i.test(i.name + ' ' + i.id + ' ' + (i.getAttribute('aria-label') || '') + ' ' + (i.placeholder || '')));
 		const isPass = i => i instanceof HTMLInputElement && i.type === 'password' && !/new-password/i.test(i.autocomplete);
+		const names = i => [i.name, i.id, i.getAttribute('aria-label'), i.placeholder, ...[...(i.labels || [])].map(l => l.textContent)].join(' ');
+		// The boxes for a new password (signing up, changing or resetting one) in the form around el; none
+		// when it's for signing in
+		const newFields = el => {
+			const root = scope(el);
+			const all = [...root.querySelectorAll('input')].filter(i => seen(i) && !i.disabled && !i.readOnly
+				&& (i.type === 'password' || /new-password/i.test(i.autocomplete)));
+			const now = i => /current-password/i.test(i.autocomplete) || /current|existing|(^|[^a-z])old([^a-z]|$)|oldpass/i.test(names(i));
+			const rest = all.filter(i => !now(i));
+			if (rest.some(i => /new-password/i.test(i.autocomplete))) return rest;
+			if (all.length >= 3 && rest.length === all.length) return rest.slice(1); // the first is the one you have
+			if (rest.length >= 2 || rest.length === 1 && all.length === 2) return rest;
+			if (rest.length !== 1) return [];
+			if (/(^|[^a-z])new|create|choose|confirm|repeat/i.test(names(rest[0]))) return rest;
+			if (/current-password/i.test(rest[0].autocomplete)) return [];
+			const button = [...root.querySelectorAll('button, input[type=submit], [role=button]')].filter(seen).map(b => b.textContent + ' ' + (b.value || '')).join(' | ');
+			const up = /sign[\\s_-]?up|regist|create[^|]{0,14}account|reset|(new|set|change)[^|]{0,8}password|join/i, on = /(log|sign)[\\s_-]?(in|on)|continue with password/i;
+			if (on.test(button) && !up.test(button)) return [];
+			return up.test(button) || up.test(location.pathname + ' ' + document.title) ? rest : [];
+		};
+		// The first of these passwords the site's own rules allow, or -1
+		window.__flareFits = list => {
+			const f = newFields(window.__flareLast || document.body);
+			const i = f[0] || window.__flareLast;
+			if (!i) return -1;
+			const rules = i.getAttribute('passwordrules') || '';
+			const most = Math.min(i.maxLength > 0 ? i.maxLength : 999, +(/max-?length:\\s*(\\d+)/i.exec(rules) || [0, 999])[1]);
+			const least = Math.max(i.minLength > 0 ? i.minLength : 0, +(/min-?length:\\s*(\\d+)/i.exec(rules) || [0, 0])[1]);
+			let shape = null;
+			try { if (i.pattern) shape = new RegExp('^(?:' + i.pattern + ')$', 'v'); } catch (e) {}
+			return list.findIndex(p => p.length <= most && p.length >= least && (!shape || shape.test(p)));
+		};
+		// Fills it into every box for the new password; gives back the user name beside them
+		window.__flareUse = pass => {
+			const last = window.__flareLast;
+			if (!last || !last.isConnected) return null;
+			const f = newFields(last), to = f.length ? f : [last];
+			for (const i of to) {
+				i.focus();
+				Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, pass);
+				i.dispatchEvent(new Event('input', { bubbles: true }));
+				i.dispatchEvent(new Event('change', { bubbles: true }));
+			}
+			const u = userOf(to[0]);
+			return { user: u ? u.value.trim() : '' };
+		};
+		// the user name for a new password: only a box that is one (not the last name, say)
+		const userOf = pw => [...scope(pw).querySelectorAll('input')].find(i => isUser(i) && i.value.trim() && (seen(i) || /username/i.test(i.autocomplete))) || null;
 		const scope = el => el.form || (el.closest && el.closest('form')) || document;
 		const userFor = pw => {
 			const before = [...scope(pw).querySelectorAll('input')].filter(i => i !== pw && seen(i) && texty(i) && (i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING));
@@ -177,10 +225,12 @@ Window {
 		let sent = '';
 		const capture = root => {
 			root = root || document;
-			const pw = [...root.querySelectorAll('input[type=password]')].find(p => p.value && seen(p));
+			const any = [...root.querySelectorAll('input[type=password]')].find(p => p.value && seen(p));
+			const fresh = any ? newFields(any).find(p => p.value) : null; // changing it: the new one, not the one you had
+			const pw = fresh || any;
 			if (pw) {
-				const u = userFor(pw), key = (u ? u.value : '') + '|' + pw.value;
-				if (key !== sent) { sent = key; say('save', { user: u ? u.value.trim() : '', pass: pw.value }); }
+				const u = fresh ? userOf(pw) : userFor(pw), key = (u ? u.value : '') + '|' + pw.value;
+				if (key !== sent) { sent = key; say('save', { user: u ? u.value.trim() : '', pass: pw.value, fresh: !!fresh }); }
 				return;
 			}
 			const u = [...root.querySelectorAll('input')].find(i => isUser(i) && i.value && seen(i));
@@ -195,10 +245,11 @@ Window {
 		window.addEventListener('pagehide', () => capture(document), true);
 		document.addEventListener('focusin', e => {
 			const i = e.target;
-			if (!(isPass(i) || isUser(i))) return;
+			const fresh = i instanceof HTMLInputElement && (i.type === 'password' || /new-password/i.test(i.autocomplete)) && newFields(i).includes(i);
+			if (!(fresh || isPass(i) || isUser(i))) return;
 			window.__flareLast = i;
 			const r = i.getBoundingClientRect();
-			say('focus', { field: isPass(i) ? 'pass' : 'user', x: r.left, y: r.top, w: r.width, h: r.height });
+			say('focus', { filled: !!i.value, field: fresh ? 'new' : isPass(i) ? 'pass' : 'user', x: r.left, y: r.top, w: r.width, h: r.height });
 		}, true);
 		document.addEventListener('focusout', () => say('blur'), true);
 	})()`
@@ -258,6 +309,7 @@ Window {
 			property int foundAt: 0
 			property var pendingSave: null
 			property var fillOffer: null
+			property var picked: null // a suggested password in use here: { host, pass, user, ref, sent }
 			property real pageZoom: 1
 			// drawn at full size inside the scaled window, so pages stay sharp at any size
 			width: parent ? parent.width * win.k : 0
@@ -356,18 +408,113 @@ Window {
 		if (m.kind === "user") {
 			const l = Object.assign({}, lastUser); l[h] = { user: m.user, t: Date.now() }; lastUser = l;
 		} else if (m.kind === "save") {
+			const mine = v.picked;
+			if (mine && m.pass === mine.pass && same(h, mine.host)) { // the one suggested, sent: kept without asking
+				const who = m.user || recentUser(h) || mine.user;
+				if (!mine.sent || who !== mine.user) { v.picked = Object.assign({}, mine, { user: who, sent: true }); keepNew(v.picked, mine); }
+				return;
+			}
 			if (!m.pass || Fl.s("neverSave").includes(h.replace(/^www\./, ""))) return;
-			const recent = lastUser[h] && Date.now() - lastUser[h].t < 600000 ? lastUser[h].user : "";
-			const user = m.user || recent;
+			const recent = recentUser(h);
+			const only = m.fresh && loginsFor(h).length === 1 ? loginsFor(h)[0].user : ""; // a new one, for the login you have
+			const user = m.user || recent || only;
 			const have = loginsFor(h).find(l => l.user === user);
 			const offer = { host: h.replace(/^www\./, ""), user: user, pass: m.pass, update: !!have };
 			if (!have) { v.pendingSave = offer; return; }
 			Native.password(have.host, user, Fl.ask((ok, pw) => { if (!ok || pw !== m.pass) v.pendingSave = offer; }));
 		} else if (m.kind === "focus") {
-			v.fillOffer = m.top && loginsFor(h).length ? { host: h, x: m.x, y: m.y, w: m.w, h: m.h } : null;
+			const fresh = m.field === "new";
+			if (fresh && m.filled) return; // one is in there already
+			v.fillOffer = m.top && (fresh || loginsFor(h).length) ? { host: h, x: m.x, y: m.y, w: m.w, h: m.h, pass: m.field !== "user", fresh: fresh, password: "" } : null;
 			v.bars.fieldFocused();
+			if (fresh && v.fillOffer) suggest(v);
 		} else if (m.kind === "blur") v.bars.fieldLeft();
 	}
+	function recentUser(h: string): string { return lastUser[h] && Date.now() - lastUser[h].t < 600000 ? lastUser[h].user : ""; }
+
+	// ---- New passwords: a site wants one (signing up, or a new one for one forgotten), so a strong one
+	// is suggested under the box (PageBars.qml). Picked, it's kept at once: in awl's vault, locked or not
+	// (scripts/keeper.py drop), and in Flare, to fill in next time.
+	function suggest(v: var): void {
+		const o = v.fillOffer;
+		if (!o) return;
+		const list = Native.newPasswords();
+		v.runJavaScript(`window.__flareFits ? window.__flareFits(${JSON.stringify(list)}) : -1`, WebEngineScript.ApplicationWorld, i => {
+			const now = v.fillOffer;
+			if (now && now.x === o.x && now.y === o.y && i >= 0) v.fillOffer = Object.assign({}, now, { fresh: true, password: list[i] });
+		});
+	}
+	function useNew(v: var): void {
+		const o = v.fillOffer;
+		if (!o || !o.password) return;
+		const h = o.host.replace(/^www\./, ""), logins = loginsFor(o.host);
+		const p = { host: h, pass: o.password, user: "", ref: Native.newPasswords()[2], sent: false };
+		v.picked = p; // before it's filled in: the page tells of that
+		v.fillOffer = null;
+		v.runJavaScript(`window.__flareUse ? window.__flareUse(${JSON.stringify(o.password)}) : null`, WebEngineScript.ApplicationWorld, r => {
+			if (!r) { v.picked = null; win.say("Couldn't fill it in: the page changed. Try again.", "", null); return; }
+			if (v.picked !== p) return;
+			v.picked = Object.assign({}, p, { user: r.user || recentUser(o.host) || (logins.length === 1 ? logins[0].user : "") });
+			keepNew(v.picked, null);
+		});
+	}
+	// Told when it's picked, and again when the form is sent, by when the user name is known. A login that
+	// has a password already gets the new one in Flare only then: the site may never have taken it.
+	function keepNew(p: var, was: var): void {
+		const have = loginsFor(p.host).some(l => l.user === p.user);
+		if (p.sent || !have) {
+			Native.saveLogin(p.host, p.user, p.pass, Fl.ask(ok => {
+				if (!ok) win.say("Flare couldn't save it: the keyring isn't answering", "", null);
+				else if (was && was.kept && was.user !== p.user) Native.removeLogin(p.host, was.user);
+			}));
+			p.kept = !have || !!(was && was.kept && was.user === p.user);
+		}
+		putInVault({ site: p.host, name: p.host, user: p.user, secret: p.pass, ref: p.ref }, state => {
+			const what = "Password saved" + (p.user ? " for " + p.user : "");
+			if (state === "kept") {
+				vaultHas(p.ref);
+				win.say(what + " in your vault", "Open vault", () => openVault());
+			} else {
+				Fl.st.toVault = Fl.st.toVault.filter(x => x.ref !== p.ref).concat([{ host: p.host, user: p.user, ref: p.ref }]).slice(-50);
+				Fl.changed();
+				if (state === "none") win.say(what + " in Flare. Make a vault and it goes there too", "Make one", () => openVault());
+				else win.say(what + " in Flare. It goes into your vault when you next unlock it", "Open vault", () => openVault());
+			}
+		});
+	}
+	readonly property string vaultDir: Native.env("AWL_KEEPER_DIR") || (Native.env("XDG_DATA_HOME") || Native.home + "/.local/share") + "/awl/keeper"
+	function openVault(): void { Native.run(["qs", "-c", "awl", "ipc", "call", "pocket", "vault"]); }
+	// then(state): "kept", "none" (there's no vault) or "later" (it isn't ready for it)
+	function putInVault(login: var, then: var): void {
+		if (!Native.exists(vaultDir + "/vault.gpg")) { then("none"); return; }
+		if (!Native.exists(vaultDir + "/inbox.pub")) { then("later"); return; }
+		Native.toVault(Fl.awlDir + "/scripts/keeper.py", login, Fl.ask((ok, said) => {
+			let r = {};
+			try { r = JSON.parse(said); } catch (e) {}
+			then(ok && r.kept ? "kept" : r.none ? "none" : "later");
+		}));
+	}
+	// A password you saved or changed yourself: the vault's copy follows, if it has one of that login
+	function followInVault(q: var, ref: string): void {
+		putInVault({ site: q.host, name: q.host, user: q.user, secret: q.pass, ref: ref, only: "update" }, state => {});
+	}
+	// The ones the vault couldn't take: again, once it can
+	Timer {
+		interval: 20000
+		repeat: true
+		triggeredOnStart: true
+		running: Fl.rev >= 0 && Fl.st.toVault.length > 0
+		onTriggered: {
+			if (!Native.exists(win.vaultDir + "/inbox.pub")) return;
+			for (const x of Fl.st.toVault.slice())
+				Native.password(x.host, x.user, Fl.ask((ok, pass) => {
+					if (!ok) { if (!Native.keyringError) win.vaultHas(x.ref); return; } // deleted since
+					win.putInVault({ site: x.host, name: x.host, user: x.user, secret: pass, ref: x.ref }, state => { if (state === "kept") win.vaultHas(x.ref); });
+				}));
+		}
+	}
+	function vaultHas(ref: string): void { Fl.st.toVault = Fl.st.toVault.filter(x => x.ref !== ref); Fl.changed(); }
+
 	function fill(v: var, l: var): void {
 		v.fillOffer = null;
 		Native.password(l.host, l.user, Fl.ask((ok, pass) => {
@@ -689,12 +836,20 @@ Window {
 	}
 	Timer { id: testJs; interval: 4000; onTriggered: if (win.curView) win.curView.runJavaScript(Native.env("FLARE_TEST_JS")) }
 	// for testing: FLARE_TEST_STEPS="save,page,back,focus" (each 2.5 s apart) stands in for clicks
+	// or "@FILE": the steps put in that file, as they come
+	Timer {
+		id: testFile
+		readonly property string file: Native.env("FLARE_TEST_STEPS").startsWith("@") ? Native.env("FLARE_TEST_STEPS").slice(1) : ""
+		interval: 150; repeat: true; running: file !== ""
+		onTriggered: if (Native.exists(file)) { testSteps.left = Native.read(file).trim().split(","); testSteps.interval = 50; Native.run(["rm", "-f", "--", file]); }
+	}
 	Timer {
 		id: testSteps
-		property var left: Native.env("FLARE_TEST_STEPS").split(",").filter(x => x)
+		property var left: Native.env("FLARE_TEST_STEPS").replace(/^@.*/, "").split(",").filter(x => x)
 		interval: 2500; repeat: true; running: left.length > 0
 		onTriggered: {
-			const step = left.shift(); left = left;
+			const step = left[0];
+			left = left.slice(1);
 			console.log("test step", step, "keyring:", Native.keyringError || "ok", "logins:", win.logins.length);
 			if (step === "save" && bars.saveBar.p) bars.saveBar.done("save");
 			if (step === "page") Fl.openPage("passwords");
@@ -704,6 +859,10 @@ Window {
 			if (step === "check" && win.curView) win.curView.runJavaScript("u.value + ' / ' + p.value.length", r => console.log("fields now", r));
 			if (step === "new") side.newTab();
 			if (step === "app") appPop.start();
+			if (step === "offer") { const o = win.curView?.fillOffer; console.log("offer", !o ? "none" : o.fresh ? "new:" + o.password : "logins:" + bars.fillMenu.list.map(l => l.user)); }
+			if (step === "keys") win.curView.forceActiveFocus();
+			if (step === "use") win.useNew(win.curView);
+			if (step === "bar") console.log("bar", bars.saveBar.p ? (bars.saveBar.p.update ? "update " : "save ") + bars.saveBar.p.user : "none");
 			if (step === "again") { appPop.again = true; appPop.look(); }
 			if (step === "install") appPop.install();
 			if (step.startsWith("web") && webWindows.length) { // the newest web app window: its buttons

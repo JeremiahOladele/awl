@@ -40,6 +40,7 @@
 #include <QStandardPaths>
 #include <QSaveFile>
 #include <QProcess>
+#include <QRandomGenerator>
 #include <QDir>
 #include <QFile>
 #include <QBuffer>
@@ -515,11 +516,17 @@ public:
 	// signal carrying the caller's `id`: the keyring may be locked and wait for you to unlock it,
 	// and Flare must not freeze meanwhile. Listing gives sites and user names only; a password is
 	// fetched from the keyring when it's filled in, shown or copied.
+	// One at a time, in the order asked: a delete right after a save, say, never overtakes it.
+	void inTurn(const std::function<void()> &f) { turns << f; if (turns.size() == 1) f(); }
+	void turnDone() { turns.removeFirst(); if (!turns.isEmpty()) { const auto f = turns.first(); f(); } }
+	QList<std::function<void()>> turns;
 	Q_INVOKABLE void listLogins() {
+		inTurn([=] {
 		secret_password_search(loginSchema(), SECRET_SEARCH_ALL, nullptr, [](GObject *, GAsyncResult *res, gpointer self) {
 			Native *n = static_cast<Native *>(self);
 			GError *err = nullptr;
 			GList *items = secret_password_search_finish(res, &err);
+			n->turnDone();
 			QVariantList out;
 			if (n->noteError(err)) for (GList *l = items; l; l = l->next) {
 				GHashTable *a = secret_retrievable_get_attributes(SECRET_RETRIEVABLE(l->data));
@@ -531,42 +538,89 @@ public:
 			g_list_free_full(items, g_object_unref);
 			emit n->loginsListed(out);
 		}, this, "app", "flare", nullptr);
+		});
 	}
 	Q_INVOKABLE void saveLogin(const QString &host, const QString &user, const QString &password, int id) {
 		const QByteArray h = host.toUtf8(), u = user.toUtf8(), p = password.toUtf8();
 		const QByteArray label = ("Flare: " + host + (user.isEmpty() ? QString() : " (" + user + ")")).toUtf8();
+		inTurn([=] {
 		secret_password_store(loginSchema(), SECRET_COLLECTION_DEFAULT, label.constData(), p.constData(), nullptr,
 			[](GObject *, GAsyncResult *res, gpointer data) {
 				auto *c = static_cast<Call *>(data);
 				GError *err = nullptr;
 				secret_password_store_finish(res, &err);
+				c->n->turnDone();
 				const bool ok = c->n->noteError(err);
 				emit c->n->done(c->id, ok, QString());
 				if (ok) emit c->n->loginsChanged();
 				delete c;
 			}, new Call { this, id }, "app", "flare", "host", h.constData(), "user", u.constData(), nullptr);
+		});
 	}
 	Q_INVOKABLE void password(const QString &host, const QString &user, int id) {
 		const QByteArray h = host.toUtf8(), u = user.toUtf8();
+		inTurn([=] {
 		secret_password_lookup(loginSchema(), nullptr, [](GObject *, GAsyncResult *res, gpointer data) {
 			auto *c = static_cast<Call *>(data);
 			GError *err = nullptr;
 			gchar *p = secret_password_lookup_finish(res, &err);
+			c->n->turnDone();
 			const bool ok = c->n->noteError(err);
 			emit c->n->done(c->id, ok && p, p ? QString::fromUtf8(p) : QString());
 			if (p) secret_password_free(p);
 			delete c;
 		}, new Call { this, id }, "app", "flare", "host", h.constData(), "user", u.constData(), nullptr);
+		});
 	}
 	Q_INVOKABLE void removeLogin(const QString &host, const QString &user) {
 		const QByteArray h = host.toUtf8(), u = user.toUtf8();
+		inTurn([=] {
 		secret_password_clear(loginSchema(), nullptr, [](GObject *, GAsyncResult *res, gpointer self) {
 			Native *n = static_cast<Native *>(self);
 			GError *err = nullptr;
 			secret_password_clear_finish(res, &err);
+			n->turnDone();
 			n->noteError(err);
 			emit n->loginsChanged();
 		}, this, "app", "flare", "host", h.constData(), "user", u.constData(), nullptr);
+		});
+	}
+
+	// Strong passwords to pick from, for a site that wants a new one: the page takes the first that keeps
+	// its rules (Flare.qml suggest). No lookalike letters. From the system's own randomness.
+	Q_INVOKABLE QStringList newPasswords() const {
+		static const QString letters = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+		auto some = [](int n) {
+			static const QRegularExpression lower("[a-z]"), upper("[A-Z]"), digit("[0-9]");
+			QString s;
+			do {
+				s.clear();
+				for (int i = 0; i < n; ++i) s += letters[QRandomGenerator::system()->bounded(int(letters.size()))];
+			} while (!s.contains(lower) || !s.contains(upper) || !s.contains(digit));
+			return s;
+		};
+		auto groups = [&](int n, const QString &between) {
+			const QString s = some(n * 6);
+			QStringList g;
+			for (int i = 0; i < n; ++i) g << s.mid(i * 6, 6);
+			return g.join(between);
+		};
+		return { groups(3, "-"), groups(3, "!"), some(18), some(15) + "!", some(16), some(11) + "!", some(12), some(10), groups(5, "-") };
+	}
+	// One login into awl's vault, locked or not (scripts/keeper.py drop); done answers with what it says.
+	// It goes over a pipe, never on the command line, which other programs can read.
+	Q_INVOKABLE void toVault(const QString &script, const QVariantMap &login, int id) {
+		auto *p = new QProcess(this);
+		connect(p, &QProcess::finished, this, [this, p, id](int code) {
+			emit done(id, code == 0, QString::fromUtf8(p->readAllStandardOutput()).trimmed());
+			p->deleteLater();
+		});
+		connect(p, &QProcess::errorOccurred, this, [this, p, id](QProcess::ProcessError e) {
+			if (e == QProcess::FailedToStart) { emit done(id, false, QString()); p->deleteLater(); }
+		});
+		p->start("python3", { script, "drop" });
+		p->write(QJsonDocument(QJsonObject::fromVariantMap(login)).toJson(QJsonDocument::Compact));
+		p->closeWriteChannel();
 	}
 
 	Q_INVOKABLE QString read(const QString &path) const {
@@ -819,7 +873,7 @@ signals:
 	void webAppLooked(int id, const QVariantMap &app); // answers webAppLook
 	void loginsChanged();
 	void loginsListed(const QVariantList &logins);
-	void done(int id, bool ok, const QString &value); // answers saveLogin and password
+	void done(int id, bool ok, const QString &value); // answers saveLogin, password and toVault
 	void mediaCommand(const QString &player, const QString &what, double arg); // the desktop asks one of the players: play, pause, playpause, next, previous, seek (to, seconds), volume (0..1), raise
 
 public:

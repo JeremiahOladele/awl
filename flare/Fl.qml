@@ -98,7 +98,8 @@ QtObject {
 				gameLevel: 1, ads: true, allowAds: [], dark: true, darkOff: [], music: false, src: "yt",
 				musicW: 400, uiScale: 1, neverSave: [], kept: {},
 				autoSave: true, saveDir: "" }, // downloads: saved on their own, into saveDir ("" = ~/Downloads)
-			downloads: [], top: {}
+			downloads: [], top: {},
+			toVault: [] // new logins the vault couldn't take yet: { host, user, ref }, no passwords
 		};
 	}
 

@@ -2,7 +2,7 @@ import Quickshell
 import QtQuick
 
 // The Vault tab of the top-right panel (PocketPanel.qml): make a vault, unlock it, and keep passwords,
-// PINs and recovery codes in it (Keeper.qml). Its size is its own: as tall as what it shows, up to
+// PINs and recovery codes in it (Keeper.qml). New passwords picked in Flare arrive by themselves. Its size is its own: as tall as what it shows, up to
 // `room`, where the list scrolls.
 Item {
 	id: root
@@ -315,10 +315,12 @@ Item {
 									}
 								}
 								Words { visible: row.isOpen && row.modelData.note !== ""; text: row.modelData.note; color: Theme.text }
-								Row {
+								Flow {
+									width: parent.width
 									visible: row.isOpen
 									spacing: 8
 									PillButton { height: 30; icon: "edit"; text: "Edit"; onClicked: { Keeper.reveal(row.modelData.id); root.editing = row.modelData.id; form.load(row.modelData); root.view = "edit"; } }
+									PillButton { visible: row.modelData.before > 0; height: 30; icon: "copy"; text: "Copy the old one"; onClicked: Keeper.copy(row.modelData.id, "before", 0) }
 									PillButton {
 										height: 30
 										icon: "trash"
@@ -379,7 +381,26 @@ Item {
 			Field { id: nameField; width: parent.width; icon: "globe"; hint: "Like Steam, or GitHub recovery codes"; onAccepted: userField.take() }
 			Text { text: "Username or email (if there is one)"; color: Theme.text; font.pixelSize: 12; font.weight: Font.DemiBold; topPadding: 2 }
 			Field { id: userField; width: parent.width; icon: "info"; hint: "you@example.com"; onAccepted: secretBox.forceActiveFocus() }
-			Text { text: "Password, PIN or codes"; color: Theme.text; font.pixelSize: 12; font.weight: Font.DemiBold; topPadding: 2 }
+			Item {
+				width: parent.width
+				height: 26
+				Text { anchors.verticalCenter: parent.verticalCenter; text: "Password, PIN or codes"; color: Theme.text; font.pixelSize: 12; font.weight: Font.DemiBold }
+				PillButton { // a strong one made up, for an app or a site that wants a new password
+					anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+					height: 26
+					icon: "key"
+					text: "Suggest one"
+					onClicked: Keeper.suggest()
+				}
+				Connections {
+					target: Keeper
+					function onSuggestedChanged() {
+						if (Keeper.suggested === "") return;
+						if (form.visible) { form.filled = true; secretBox.text = Keeper.suggested; }
+						Keeper.suggested = "";
+					}
+				}
+			}
 			Rectangle {
 				width: parent.width
 				height: Math.max(84, Math.min(180, secretBox.contentHeight + 24))

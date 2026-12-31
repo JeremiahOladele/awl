@@ -18,6 +18,7 @@ Singleton {
 	property var items: []
 	property var revealed: ({})       // id -> secret, while shown
 	property string recovery: ""      // a new recovery code, shown once
+	property string suggested: ""     // a new password made up for the form (PocketVault.qml takes it)
 	property string error: ""
 	property string note: ""
 	property bool busy: false         // a password being checked (it takes about a second, on purpose)
@@ -41,6 +42,7 @@ Singleton {
 	function hide(id: string): void { const r = Object.assign({}, revealed); delete r[id]; revealed = r; }
 	function copy(id: string, field: string, line: int): void { send({ do: "copy", id: id, field: field, line: line }); }
 	function changePassword(old: string, fresh: string): void { error = ""; busy = true; send({ do: "password", old: old, new: fresh }); }
+	function suggest(): void { send({ do: "suggest" }); }
 	function hideAll(): void { revealed = {}; }
 	function copyRecovery(): void { send({ do: "recovery-copy" }); }
 	function recoveryNoted(): void { recovery = ""; send({ do: "recovery-noted" }); }
@@ -79,10 +81,11 @@ Singleton {
 			mustChange = m.state.mustChange;
 			hasGpg = m.state.gpg;
 			busy = false;
-			if (!unlocked) { items = []; revealed = {}; }
+			if (!unlocked) { items = []; revealed = {}; suggested = ""; }
 		}
 		if (m.items) items = m.items;
 		if (m.revealed) { const r = Object.assign({}, revealed); r[m.revealed.id] = m.revealed.secret; revealed = r; }
+		if (m.suggested) suggested = m.suggested;
 		if (m.recovery) recovery = m.recovery;
 		if (m.error !== undefined) { error = m.error; busy = false; }
 		if (m.note) { note = m.note; quiet.restart(); }

@@ -36,6 +36,7 @@ Item {
 		function done(how: string): void {
 			const q = p;
 			root.view.pendingSave = null;
+			if (how === "save") root.browser.followInVault(q, root.view.picked ? root.view.picked.ref : "");
 			if (how === "save") Native.saveLogin(q.host, q.user, q.pass, Fl.ask(ok => ok
 				? root.browser.say("Password saved for " + q.host, "Passwords", () => root.openPasswords())
 				: root.browser.say("Couldn't save: the keyring isn't answering", "", null)));
@@ -59,18 +60,20 @@ Item {
 		}
 	}
 
-	// a login field got focus: your saved logins for this site
+	// a login field got focus: your saved logins for this site; or, where a new password is wanted, a
+	// strong one to use
 	Rectangle {
 		id: fillMenu
 		readonly property var o: root.view ? root.view.fillOffer : null
 		readonly property real z0: root.view ? root.view.pageZoom : 1
 		readonly property var list: o ? root.browser.loginsFor(o.host) : []
 		property bool hovered: fillHover.hovered
-		visible: !!o && list.length > 0
+		readonly property bool fresh: !!o && o.fresh
+		visible: !!o && (fresh ? o.password !== "" : list.length > 0)
 		x: o ? Math.max(4, Math.min(parent.width - width - 4, o.x * z0)) : 0
 		y: o ? Math.min(parent.height - height - 4, (o.y + o.h) * z0 + 6) : 0
-		width: 280
-		height: fillCol.height + 12
+		width: fresh ? 320 : 280
+		height: (fresh ? freshCol.height + 16 : fillCol.height) + 12
 		radius: 12
 		color: Fl.panel
 		border.width: 1
@@ -78,7 +81,35 @@ Item {
 		z: 6
 		HoverHandler { id: fillHover }
 		Column {
+			id: freshCol
+			visible: fillMenu.fresh
+			x: 14; y: 14
+			width: parent.width - 28
+			spacing: 10
+			Row {
+				spacing: 8
+				Ico { anchors.verticalCenter: parent.verticalCenter; d: Fl.icons.key; size: 15; color: Fl.accent }
+				Text { text: "Use a strong password"; color: Fl.text; font.pixelSize: 13; font.weight: Font.DemiBold }
+			}
+			Rectangle {
+				width: parent.width; height: 36; radius: 9
+				color: Fl.panel2
+				border.width: 1
+				border.color: Fl.line
+				Text { anchors { left: parent.left; leftMargin: 12; right: another.left; verticalCenter: parent.verticalCenter } elide: Text.ElideRight; text: fillMenu.fresh ? fillMenu.o.password : ""; color: Fl.text; font.pixelSize: 14; font.family: "monospace" }
+				Btn { id: another; anchors { right: parent.right; rightMargin: 3; verticalCenter: parent.verticalCenter } width: 30; height: 30; icon: "reload"; iconSize: 14; tint: Fl.muted; tip: "Another one"; onClicked: root.browser.suggest(root.view) }
+			}
+			FText { width: parent.width; kind: "small"; text: "No need to remember it: it's saved in your vault, and Flare fills it in next time." }
+			Row {
+				anchors.right: parent.right
+				spacing: 8
+				Pill { text: fillMenu.list.length ? "Saved logins" : "No thanks"; onClicked: root.view.fillOffer = fillMenu.list.length ? Object.assign({}, fillMenu.o, { fresh: false }) : null }
+				Pill { text: "Use it"; primary: true; onClicked: root.browser.useNew(root.view) }
+			}
+		}
+		Column {
 			id: fillCol
+			visible: !fillMenu.fresh
 			x: 6; y: 6
 			width: parent.width - 12
 			Text { text: "Saved logins"; color: Fl.muted; font.pixelSize: 11; leftPadding: 8; topPadding: 2; bottomPadding: 4 }
@@ -94,6 +125,13 @@ Item {
 				}
 			}
 			Rectangle { width: fillCol.width; height: 1; color: Fl.line }
+			Rectangle {
+				visible: !!fillMenu.o && fillMenu.o.pass
+				width: fillCol.width; height: 32; radius: 8
+				color: fresher.containsMouse ? Fl.raised : "transparent"
+				Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Suggest a new password"; color: Fl.muted; font.pixelSize: 12 }
+				MouseArea { id: fresher; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.browser.suggest(root.view) }
+			}
 			Rectangle {
 				width: fillCol.width; height: 32; radius: 8
 				color: manage.containsMouse ? Fl.raised : "transparent"

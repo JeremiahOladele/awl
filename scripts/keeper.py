@@ -10,11 +10,20 @@ On disk (~/.local/share/awl/keeper, only you can read it):
   vault.gpg      the items, encrypted with a random key
   key.gpg        that key, encrypted with your vault password (slowed down on purpose against guessing)
   recovery.gpg   that key again, encrypted with the recovery code shown once when the vault was made
+  inbox.pub      a public key: anyone can seal something with it, only the unlocked vault can open it
+  incoming/      new passwords sealed that way, by Flare (`keeper.py drop`), waiting for the vault to be
+                 unlocked: so a new password is kept at once, locked or not
 Should awl ever be gone, `gpg -d key.gpg` with your password gives the key, and `gpg -d vault.gpg`
 with that key the items, as JSON.
 
+`keeper.py drop` takes one login as JSON on stdin (never on the command line, where other programs could
+see it): {"site", "user", "secret", "name", "ref": its own mark, the same if it's sent again corrected,
+"only": "update" to change one that's kept but not add one}. Answers {"kept": true}, {"none": true} (no
+vault) or {"later": true} (a vault not unlocked since it has an inbox). A password it replaces is kept
+beside the new one ("before"), should the site never have taken the new one.
+
 Commands in: {"do": "status" | "create" | "unlock" | "lock" | "add" | "edit" | "remove" | "reveal" |
-"copy" | "password" | "touch", ...}. Out: {"state": {...}}, {"items": [...]} (never the secrets),
+"copy" | "password" | "suggest" | "touch", ...}. Out: {"state": {...}}, {"items": [...]} (never the secrets),
 {"revealed": {"id", "secret"}}, {"recovery": code}, {"note": text}, {"error": text}.
 
 Test hooks: AWL_KEEPER_DIR (where the files are), AWL_KEEPER_COPY (a file copies go to, not the
@@ -22,9 +31,12 @@ clipboard), AWL_KEEPER_IDLE (seconds before it locks on its own), AWL_KEEPER_FAS
 password slowing, for tests only).
 """
 import base64
+import contextlib
+import glob
 import json
 import os
 import queue
+import re
 import secrets
 import shutil
 import subprocess
@@ -36,6 +48,7 @@ import time
 DIR = os.environ.get("AWL_KEEPER_DIR") or os.path.join(
     os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "awl", "keeper")
 VAULT, KEY, RECOVERY = (os.path.join(DIR, n) for n in ("vault.gpg", "key.gpg", "recovery.gpg"))
+INBOX, INCOMING = (os.path.join(DIR, n) for n in ("inbox.pub", "incoming"))
 IDLE = float(os.environ.get("AWL_KEEPER_IDLE") or 300)  # locks itself after 5 minutes without use
 COPY_FOR = 30  # a copied secret is taken off the clipboard after this many seconds
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I to mix up
@@ -45,7 +58,7 @@ SLOW = ["--s2k-mode", "3", "--s2k-digest-algo", "SHA512", "--s2k-count",
 QUICK = ["--s2k-mode", "3", "--s2k-digest-algo", "SHA512", "--s2k-count", "65536"]  # a random key needs no slowing
 
 lock = threading.RLock()
-vault = {"key": None, "items": [], "used": 0.0, "must_change": False, "code": ""}  # code: a new recovery code, until you've noted it
+vault = {"key": None, "items": [], "used": 0.0, "must_change": False, "code": "", "inbox": None}  # code: a new recovery code, until you've noted it
 tries = {"wrong": 0, "until": 0.0}
 out_lock = threading.Lock()
 
@@ -134,7 +147,7 @@ def state():
 def items():
     say(items=[{"id": i["id"], "name": i.get("name", ""), "user": i.get("user", ""), "note": i.get("note", ""),
                 "lines": len([x for x in i.get("secret", "").splitlines() if x.strip()]),
-                "hasSecret": bool(i.get("secret")), "updated": i.get("updated", 0)}
+                "hasSecret": bool(i.get("secret")), "before": len(i.get("before", [])), "updated": i.get("updated", 0)}
                for i in sorted(vault["items"], key=lambda i: i.get("name", "").lower())])
 
 
@@ -148,7 +161,7 @@ def plain_code(code):
 
 
 def save():
-    data = json.dumps({"items": vault["items"]}).encode()
+    data = json.dumps({"items": vault["items"], "inbox": vault["inbox"]}).encode()
     write(VAULT, seal(data, key_text()))
 
 
@@ -162,7 +175,7 @@ def forget():
     if isinstance(k, bytearray):
         for i in range(len(k)):
             k[i] = 0
-    vault.update(key=None, items=[], must_change=False, code="")
+    vault.update(key=None, items=[], must_change=False, code="", inbox=None)
 
 
 def create(password):
@@ -181,6 +194,7 @@ def create(password):
     say(recovery=code)
     state()
     items()
+    ready_inbox()
 
 
 def open_with(key_file, secret):
@@ -194,7 +208,8 @@ def open_with(key_file, secret):
     data = unseal(read(VAULT), base64.b64encode(bytes(key)).decode())
     if data is None:
         raise RuntimeError("The vault file is spoiled; vault.gpg.bak holds the one before.")
-    vault.update(key=key, items=json.loads(data).get("items", []), used=time.monotonic())
+    held = json.loads(data)
+    vault.update(key=key, items=held.get("items", []), inbox=held.get("inbox"), used=time.monotonic())
     return True
 
 
@@ -214,6 +229,8 @@ def unlock(password="", recovery=""):
     vault["must_change"] = bool(recovery)  # opened with the recovery code: a new password is set at once
     state()
     items()
+    ready_inbox()
+    collect()
 
 
 def change_password(old, new):
@@ -260,6 +277,7 @@ def edit(iid, item):
             new = clean(item)
             if not new["name"].strip():
                 return say(error="Give it a name, like the site or app it's for.")
+            keep_before(i, new["secret"])
             i.update(new, updated=int(time.time()))
             save()
             return items()
@@ -271,6 +289,133 @@ def remove(iid):
     save()
     items()
     state()
+
+
+# ---------------------------------------------------------------- new passwords, from Flare
+@contextlib.contextmanager
+def own_gpg():
+    """gpg in a folder made for this one job, in memory, and gone after it."""
+    home = tempfile.mkdtemp(prefix="awl-keeper-in-", dir=os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
+
+    def run(args, data=b""):
+        p = subprocess.run(["gpg", "--homedir", home, "--batch", "--yes", "--quiet", "--no-tty", "--pinentry-mode", "loopback",
+                            "--passphrase", "", "--trust-model", "always"] + args, input=data, capture_output=True, timeout=60)
+        return p.stdout if p.returncode == 0 else None
+    try:
+        yield run
+    finally:
+        subprocess.run(["gpgconf", "--homedir", home, "--kill", "all"], capture_output=True, timeout=10)
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def ready_inbox():
+    """The vault's own pair of keys: the private one stays in the vault, the public one lies beside it.
+    Put back if it isn't the vault's any more, or what's dropped would go to someone else."""
+    try:
+        if not vault["inbox"]:
+            with own_gpg() as run:
+                run(["--quick-gen-key", "awl vault", "future-default", "default", "never"])
+                public, private = run(["--armor", "--export"]), run(["--armor", "--export-secret-keys"])
+            if not public or not private:
+                return
+            vault["inbox"] = {"public": public.decode(), "private": private.decode()}
+            save()
+        public = vault["inbox"]["public"].encode()
+        if not os.path.exists(INBOX) or read(INBOX) != public:
+            write(INBOX, public)
+    except (OSError, subprocess.SubprocessError, RuntimeError) as e:
+        say(error=f"New passwords from Flare can't be taken in: {e}")
+
+
+def drop():
+    """One login sealed for the vault, by another program (see the top)."""
+    if not exists():
+        return say(none=True)
+    if not os.path.exists(INBOX):
+        return say(later=True)
+    d = json.loads(sys.stdin.read(100000))
+    if not str(d.get("secret", "")):
+        return say(error="There's no password in it.")
+    with own_gpg() as run:
+        sealed = run(["--recipient-file", INBOX, "--encrypt", "--output", "-"], json.dumps(d).encode())
+    if not sealed:
+        return say(error="GnuPG couldn't seal it.")
+    os.makedirs(INCOMING, mode=0o700, exist_ok=True)
+    write(os.path.join(INCOMING, f"{time.time_ns()}-{secrets.token_hex(4)}.gpg"), sealed)
+    say(kept=True)
+
+
+def collect():
+    """What was dropped, into the vault. A file goes only once the vault holding it is saved."""
+    files = sorted(glob.glob(os.path.join(glob.escape(INCOMING), "*.gpg")))
+    if not files or not vault["inbox"]:
+        return
+    done, new = [], set()
+    with own_gpg() as run:
+        run(["--import"], vault["inbox"]["private"].encode())
+        for f in files:
+            data = run(["--decrypt", "--output", "-"], read(f))
+            try:
+                d = json.loads(data)
+                if take_in({k: str(d.get(k, ""))[:400] for k in ("site", "user", "secret", "name", "ref", "only")}):
+                    new.add(str(d.get("ref") or f))  # one sent twice, corrected, is one
+            except (TypeError, ValueError, AttributeError):
+                os.replace(f, f + ".bad")  # not sealed for this vault: not looked at again
+                continue
+            done.append(f)
+    save()
+    for f in done:
+        os.remove(f)
+    items()
+    state()
+    if new:
+        say(note="A new password from Flare is in here now." if len(new) == 1 else f"{len(new)} new passwords from Flare are in here now.")
+
+
+def keep_before(i, secret, ref=""):
+    """The password an item had, kept beside its new one (the last five)."""
+    old = i.get("secret", "")
+    if old and old != secret and "\n" not in old.strip():
+        i["before"] = (i.get("before", []) + [{"secret": old, "when": i.get("updated", 0), "ref": ref}])[-5:]
+
+
+def take_in(d):
+    """One login: into the item for that site and user, or a new one. True if the vault changed."""
+    now, ref = int(time.time()), d["ref"]
+
+    def is_it(i):
+        name, site = i.get("name", "").strip().lower(), d["site"].lower()
+        plain = "\n" not in i.get("secret", "").strip()  # not a site's recovery codes
+        here = i.get("site", "").lower() == site if i.get("site") else name in (site, site.split(".")[-2] if "." in site else site)
+        return plain and here and i.get("user", "").strip().lower() == d["user"].strip().lower()
+    item = next((i for i in vault["items"] if ref and i.get("ref") == ref), None)
+    if item and item.get("user", "") != d["user"] and item.get("before") and item["before"][-1].get("ref") == ref:
+        # it was first taken for another login of the site: that one has its own password back
+        item["secret"] = item["before"].pop()["secret"]
+        item.pop("ref", None)
+        item = None
+    item = item or next((i for i in vault["items"] if is_it(i)), None)
+    if not item:
+        if d["only"] == "update":
+            return False
+        item = {"id": secrets.token_hex(6), "name": d["name"].strip() or d["site"], "note": "", "user": "", "secret": ""}
+        vault["items"].append(item)
+    elif item.get("secret") == d["secret"] and item.get("user", "") == d["user"]:
+        return False
+    keep_before(item, d["secret"], ref)
+    item.update(site=d["site"], user=d["user"], secret=d["secret"], updated=now)
+    if ref:
+        item["ref"] = ref
+    return True
+
+
+def suggestion():
+    """A strong password that can still be read and typed: three groups of six, no lookalikes."""
+    letters = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    while True:
+        raw = "".join(secrets.choice(letters) for _ in range(18))
+        if re.search("[a-z]", raw) and re.search("[A-Z]", raw) and re.search("[0-9]", raw):
+            return "-".join(raw[i:i + 6] for i in range(0, 18, 6))
 
 
 def find(iid):
@@ -334,6 +479,8 @@ def handle(m):
         return change_password(str(m.get("old", "")), str(m.get("new", "")))
     if vault["must_change"]:
         return say(error="Choose a new vault password first.")
+    if do == "suggest":
+        return say(suggested=suggestion())
     if do == "list":
         return items()
     if do == "add":
@@ -351,6 +498,9 @@ def handle(m):
         field = m.get("field", "secret")
         if field == "user":
             return copy(i.get("user", ""), "Username")
+        if field == "before":
+            old = i.get("before", [])
+            return copy(old[-1]["secret"], "The password before") if old else say(error="There isn't one from before.")
         if field == "line":  # one of several codes
             lines = [x.strip() for x in i.get("secret", "").splitlines() if x.strip()]
             n = int(m.get("line", 0))
@@ -381,6 +531,11 @@ def serve():
                 forget()
                 say(note="The vault locked itself.")
                 state()
+            elif unlocked():  # something from Flare, meanwhile
+                try:
+                    collect()
+                except Exception as e:  # noqa: BLE001
+                    say(error=str(e))
         if line is None:
             break
         if not line:
@@ -404,5 +559,10 @@ def serve():
 if __name__ == "__main__":
     if sys.argv[1:] == ["serve"]:
         serve()
+    elif sys.argv[1:] == ["drop"]:
+        try:
+            drop()
+        except Exception as e:  # noqa: BLE001
+            say(error=str(e))
     else:
         print(__doc__.strip())
