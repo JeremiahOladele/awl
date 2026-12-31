@@ -14,7 +14,7 @@ There are three ways to get it:
 | --- | --- | --- |
 | [As dotfiles](#as-dotfiles) | trying awl next to the setup you have | about 1.7 GB on a bare Hyprland, less if you have some of the programs; about 0.9 GB with `--light` |
 | [As a package](#as-a-package) | an Arch-based system where awl is the desktop for everyone | the same |
-| [The awl image](https://github.com/JeremiahOladele/awl/releases) | a computer of its own, or a virtual machine | a whole system |
+| [The awl image](https://github.com/JeremiahOladele/awl/releases) | a computer of its own, or [a virtual machine](VIRTUAL-MACHINE.md) (steps for Windows) | a whole system |
 
 ## As dotfiles
 
