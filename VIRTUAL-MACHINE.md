@@ -28,13 +28,15 @@ It asks what goes *inside* the virtual machine, so it's Linux even though your P
 
 **3. Change the graphics (don't skip this)**
 
-Click the new machine, then **Settings › Display**:
+VirtualBox picks different graphics by itself, and awl's desktop may not start with them.
+
+With the virtual machine shut down, click it, then **Settings › Display**:
 
 - Graphics Controller: **VBoxVGA**
 - Video Memory: 128 MB
 - Enable 3D Acceleration: **off**
 
-If you can't see one of these, click **Expert** at the top of the settings window. VirtualBox may warn that VBoxVGA isn't the recommended choice; that's fine.
+If you can't see one of these, click **Expert** at the top of the settings window. VirtualBox may warn that VBoxVGA isn't the recommended choice; that's fine. Click **OK**, then open the settings again to check that VBoxVGA is still chosen.
 
 **4. Start it**
 
@@ -52,11 +54,12 @@ If you can't see one of these, click **Expert** at the top of the settings windo
 
 **If something's wrong**
 
+- **It says "awl login:" and wants a password.** There isn't one, so don't try to guess it. awl signs in by itself; this text means its desktop couldn't start, most likely because of the graphics setting. Close the window, choose **Power off the machine**, do step 3 again, then click **Start**.
 - **It's slow.** Expected: a virtual machine draws everything without your graphics card. Games and heavy effects won't show what awl is like on a real PC.
 - **The window is small.** Press the right Ctrl key and C together (Scaled Mode), then make the window bigger. The same keys turn it off.
 - **"VT-x is not available" or "AMD-V is disabled".** Virtualization is switched off on your PC. Microsoft shows [how to turn it on](https://support.microsoft.com/en-gb/windows/enable-virtualization-on-windows-c5578302-6e43-4b4b-a449-8ced115f58e1).
 - **VirtualBox asks for Microsoft Visual C++.** Install the X64 one from [Microsoft's page](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist), then run VirtualBox's installer again.
-- **Still black after 5 minutes.** Shut it down, set the Graphics Controller to **VMSVGA** with 3D Acceleration **on**, and try again. If that fails too, please report it.
+- **Still black, or still "awl login:", with VBoxVGA.** Power it off, set the Graphics Controller to **VMSVGA** with 3D Acceleration **on**, and try again. If that fails too, please report it.
 - **Using VMware?** Hyprland, which awl is built on, has a known problem there that can leave the screen black. Use VirtualBox.
 
 awl was tested in a virtual machine with this kind of graphics, but not in VirtualBox on Windows yet, so please say how it goes.
