@@ -8,6 +8,8 @@ import Flare.Native
 // buttons in the address bar too.
 Rectangle {
 	id: root
+	property var apps: [] // the web apps installed: { id, name, url, icon }
+	signal openApp(string id)
 	signal adsSwitched // the page scripts change with it (Flare.qml updateScripts)
 	radius: 8
 	color: Fl.panel2
@@ -44,14 +46,16 @@ Rectangle {
 		id: line
 		property string title
 		property string about
+		property string picture
 		default property alias controls: side.data
 		width: parent.width
 		height: Math.max(64, words.height + 24)
 		radius: 12
 		color: Fl.panel
+		Image { id: pic; visible: line.picture !== ""; x: 14; anchors.verticalCenter: parent.verticalCenter; width: 36; height: 36; source: line.picture; sourceSize: Qt.size(96, 96) }
 		Column {
 			id: words
-			anchors { left: parent.left; leftMargin: 16; right: side.left; rightMargin: 16; verticalCenter: parent.verticalCenter }
+			anchors { left: parent.left; leftMargin: line.picture !== "" ? 64 : 16; right: side.left; rightMargin: 16; verticalCenter: parent.verticalCenter }
 			spacing: 4
 			Text { width: parent.width; text: line.title; color: Fl.text; font.pixelSize: 14; font.weight: Font.DemiBold; wrapMode: Text.Wrap }
 			Text { width: parent.width; visible: text !== ""; text: line.about; color: Fl.muted; font.pixelSize: 12; wrapMode: Text.Wrap }
@@ -90,6 +94,28 @@ Rectangle {
 				title: "Everything downloaded"
 				about: "The list, with ones still coming in (Ctrl+J)."
 				Pill { text: "Open downloads"; onClicked: Fl.openDownloads() }
+			}
+
+			Section { text: "Web apps" }
+			Line {
+				visible: root.apps.length === 0
+				title: "No web apps yet"
+				about: "Open a site and press the install button in the address bar: it gets its own window, and an icon in the Start menu."
+			}
+			Repeater {
+				model: root.apps
+				Line {
+					id: app
+					required property var modelData
+					property bool sure: false
+					title: modelData.name
+					about: Fl.host(modelData.url)
+					picture: modelData.icon
+					Pill { visible: !app.sure; text: "Remove"; onClicked: app.sure = true }
+					Pill { visible: !app.sure; text: "Open"; onClicked: root.openApp(app.modelData.id) }
+					Pill { visible: app.sure; text: "Keep"; onClicked: app.sure = false }
+					Pill { visible: app.sure; text: "Remove it"; primary: true; onClicked: Native.removeWebApp(app.modelData.id) }
+				}
 			}
 
 			Section { text: "Pages" }

@@ -498,7 +498,7 @@ end
 -- Each window keeps its own mode. Hyprland lets only one window per workspace be full screen, so
 -- when another takes over, a full screen window gets it back as soon as you return to it.
 local awlNative  = { "awl-terminal", "awl-settings", "awl-config", "awl-store", "awl-tasks", "awl-drives" }
-local awlBuiltIn = { "awl-files", "awl-flare", "awl-notes", "awl-clipper", "awl-audiolabs" }
+local awlBuiltIn = { "awl-files", "awl-flare", "awl-notes", "awl-clipper", "awl-audiolabs", "awl-web-.*" } -- the last: sites installed as apps from Flare
 local function classes(list) return "^(" .. table.concat(list, "|") .. ")$" end
 local function listed(list, class) for _, c in ipairs(list) do if c == class then return true end end return false end
 local function lockedInBorder(window) return listed(awlNative, window.class) end
@@ -1183,6 +1183,9 @@ local function pickSplitFor(window)
 end
 -- awl's apps, their maximize button held
 function awl_split_pick_pid(pid)
+    -- the one you are in, if it has several (Flare and its web apps)
+    local active = hl.get_active_window()
+    if active and active.pid == pid and not isMinimized(active) then return pickSplitFor(active) end
     for _, window in ipairs(hl.get_windows()) do
         if window.pid == pid and window.mapped and not isMinimized(window) then
             hl.dispatch(hl.dsp.focus({ window = "address:" .. window.address }))

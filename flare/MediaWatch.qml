@@ -232,10 +232,11 @@ Item {
 	})()`
 
 	// ---- The pages to ask ----
-	// key → { view, tab (its id) or "" for the music panel }
+	// key → { view, tab (its id) or "" for the music panel; app: a web app's window (WebApp.qml) }
 	function pages(): var {
 		const found = {};
 		for (const id in window.views) if (window.views[id]) found["t:" + id] = { view: window.views[id], tab: id };
+		for (const w of window.webWindows) found["a:" + w.key] = { view: w.view, tab: "", app: w };
 		const sites = music.views ?? [];
 		for (let i = 0; i < sites.length; i++) found["m:" + i] = { view: sites[i], tab: "" };
 		const own = host ? host.siteViews() : {};
@@ -250,8 +251,8 @@ Item {
 	readonly property int pausedTabs: 4 // tabs with something paused, listed at most: the latest
 
 	// The player a page belongs to: Flare's music, or its own (a tab; the page sent to awl's side panel)
-	function isMusic(key: string): bool { return !key.startsWith("t:") && key !== "h:side"; }
-	function playerOf(key: string): string { return isMusic(key) ? "music" : key === "h:side" ? "side" : "tab_" + key.slice(2).replace(/[^A-Za-z0-9]/g, "_"); }
+	function isMusic(key: string): bool { return !key.startsWith("t:") && !key.startsWith("a:") && key !== "h:side"; }
+	function playerOf(key: string): string { return isMusic(key) ? "music" : key === "h:side" ? "side" : (key.startsWith("a:") ? "app_" : "tab_") + key.slice(2).replace(/[^A-Za-z0-9]/g, "_"); }
 
 	Timer {
 		interval: 1000
@@ -334,8 +335,8 @@ Item {
 			const host = url.replace(/^\w+:\/\/(www\.)?/, "").split("/")[0];
 			last[p] = Object.assign({}, r);
 			if (r.want) remember(page, host, r.want);
-			Native.mediaState(p, p === "music" ? "Flare Music" : "Flare", {
-				has: true, playing: r.playing, title: r.title || page.view.title || host, artist: r.artist || host,
+			Native.mediaState(p, p === "music" ? "Flare Music" : page.app ? page.app.app.name : "Flare", {
+				entry: page.app ? page.app.app.id : "", has: true, playing: r.playing, title: r.title || page.view.title || host, artist: r.artist || host,
 				album: r.album, art: r.art, url: url, length: r.length, position: r.position,
 				canNext: r.canNext, canPrev: r.canPrev, canSeek: r.canSeek, volume: r.volume ?? 1,
 				loop: r.loop ?? "None", shuffle: r.shuffle ?? false
@@ -369,6 +370,7 @@ Item {
 			if (!page) return;
 			if (what === "raise") {
 				if (page.site) { root.host.raised(page.site); return; }
+				if (page.app) { page.app.comeForward(); return; }
 				root.window.visible = true;
 				root.window.raise();
 				root.window.requestActivate();

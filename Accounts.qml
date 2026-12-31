@@ -38,7 +38,7 @@ Singleton {
 
 	// The app that asked: the window you were in before Flare came up
 	function askingApp(): string {
-		const wins = Hyprland.toplevels.values.map(t => t.lastIpcObject).filter(o => o && o["class"] && !/^(awl-flare|flare)$/.test(o["class"]));
+		const wins = Hyprland.toplevels.values.map(t => t.lastIpcObject).filter(o => o && o["class"] && !/^(awl-flare|flare|awl-web-.*)$/.test(o["class"]));
 		wins.sort((a, b) => (a.focusHistoryID ?? 99) - (b.focusHistoryID ?? 99));
 		const cls = wins[0]?.["class"] ?? "";
 		return cls ? (Apps.find(cls)?.name ?? Apps.nameOf(cls)) : "An app";

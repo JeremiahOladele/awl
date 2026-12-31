@@ -342,8 +342,17 @@ def add(path, name):
 
 
 def remove(key):
-    """Takes one out of the Start menu. Only ever one that was put there from Files Plus."""
-    path = os.path.join(APPS, os.path.basename(key).removesuffix(".desktop") + ".desktop")
+    """Takes one out of the Start menu. Only ever one that was put there from Files Plus, or a site
+    installed from Flare (flare/main.cpp), which is nothing but its shortcut and its picture."""
+    name = os.path.basename(key).removesuffix(".desktop")
+    path = os.path.join(APPS, name + ".desktop")
+    if re.fullmatch(r"awl-web-[a-z0-9-]{1,60}", name):
+        if os.path.isfile(path):
+            os.remove(path)
+        picture = os.path.join(DATA, "awl", "web-app-icons", name + ".png")
+        if os.path.isfile(picture):
+            os.remove(picture)
+        return
     if path not in shortcuts():
         raise ValueError("It isn't in the Start menu.")
     os.remove(path)

@@ -191,7 +191,7 @@ Singleton {
 		const found = windowsOf(p)[0];
 		if (found?.wayland) {
 			Windows.focus(found.wayland, false);
-			if (p.desktopEntry === "awl-flare" && p.canRaise) p.raise(); // Flare also goes to the tab that plays
+			if (/^awl-(flare$|web-)/.test(p.desktopEntry) && p.canRaise) p.raise(); // Flare also goes to the tab that plays
 			return;
 		}
 		if (p.canRaise) return p.raise();

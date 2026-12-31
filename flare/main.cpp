@@ -16,6 +16,10 @@
 //    Flare's profile; awl talks to them over $XDG_RUNTIME_DIR/flare-music.sock (a line of JSON each
 //    way) and Flare lays the site over awl's top panel when it's to be seen, as a layer surface.
 //    `flare --music` starts Flare for that alone, with no browser window until one is asked for.
+//  - web apps: a site installed from its page is a shortcut in the Start menu (awl-web-*.desktop, which
+//    is all there is to it) that runs `flare --app=ID`: the site in a window of its own (WebApp.qml),
+//    with its own app id, so the dock and the Start menu see an app of its own. They are windows of the
+//    one Flare: two can't share a profile, and this way you're signed in there as you are in Flare.
 // Build: ./build.sh
 #undef signals
 #include <libsecret/secret.h>
@@ -38,6 +42,14 @@
 #include <QProcess>
 #include <QDir>
 #include <QFile>
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QImageReader>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPainter>
+#include <QPainterPath>
 #include <QFileInfo>
 #include <QMutex>
 #include <QSet>
@@ -56,6 +68,7 @@
 #include <QDBusAbstractAdaptor>
 #include <atomic>
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <unistd.h>
 
@@ -146,6 +159,7 @@ public:
 	Mpris(const QString &name, const QString &identity, QObject *parent);
 	~Mpris() override;
 	const QString name, identity;
+	QString entry = "awl-flare"; // whose it is: Flare, or a web app
 	QDBusConnection bus;
 
 	void update(const QVariantMap &s) {
@@ -283,7 +297,7 @@ public:
 	bool no() const { return false; }
 	bool yes() const { return true; }
 	QString identity() const { return m->identity; }
-	QString desktopEntry() const { return "awl-flare"; }
+	QString desktopEntry() const { return m->entry; }
 	QStringList none() const { return {}; }
 public slots:
 	void Raise() { emit m->command("raise", 0); }
@@ -371,7 +385,7 @@ class Native : public QObject {
 	Q_PROPERTY(bool adsOn READ adsOn WRITE setAdsOn NOTIFY adsOnChanged)
 	Q_PROPERTY(int blockedTotal READ blockedTotal NOTIFY blockedChanged)
 	Q_PROPERTY(int pid READ pid CONSTANT)
-	Q_PROPERTY(bool background READ background CONSTANT) // started by awl for its music alone (flare --music)
+	Q_PROPERTY(bool background READ background CONSTANT) // started for awl's music (flare --music) or a web app (--app=ID) alone
 	Q_PROPERTY(QString keyringError READ keyringError NOTIFY loginsChanged)
 public:
 	Native() {
@@ -398,11 +412,14 @@ public:
 			emit fileChanged(p);
 		});
 		QDir().mkpath(dataDir());
+		QDir().mkpath(appsDir());
+		watcher.addPath(appsDir()); // one taken out of the Start menu there
+		connect(&watcher, &QFileSystemWatcher::directoryChanged, this, [this] { emit webAppsChanged(); });
 	}
 	// What a player has (MediaWatch.qml): { has, playing, title, artist, album, art, url, length,
 	// position (seconds), canNext, canPrev, canSeek, loop (None, Track, Playlist), shuffle }. name: what
-	// it's called on the bus (letters, digits and _); identity: what it's called to you. has false
-	// takes it off the bus.
+	// it's called on the bus (letters, digits and _); identity: what it's called to you; entry: the web
+	// app it is, if one. has false takes it off the bus.
 	Q_INVOKABLE void mediaState(const QString &name, const QString &identity, const QVariantMap &s) {
 		Mpris *p = players.value(name);
 		if (!s.value("has").toBool()) {
@@ -414,6 +431,7 @@ public:
 		}
 		if (!p) {
 			p = new Mpris(name, identity, this);
+			if (isWebApp(s.value("entry").toString())) p->entry = s.value("entry").toString();
 			players.insert(name, p);
 			connect(p, &Mpris::command, this, [this, name](const QString &what, double arg) { emit mediaCommand(name, what, arg); });
 		}
@@ -463,7 +481,23 @@ public:
 		if (!w->isVisible()) w->show();
 	}
 	QSet<QQuickWindow *> layered;
+	// Tells (reappeared) when a window that was out of sight, minimized or on another workspace, can be
+	// seen again: the web engine has let go of the page's picture by then, and a page where nothing
+	// moves stayed black.
+	Q_INVOKABLE void watchSight(QObject *object) {
+		if (auto *w = qobject_cast<QQuickWindow *>(object)) {
+			sight.insert(w, w->isExposed());
+			w->installEventFilter(this);
+			connect(w, &QObject::destroyed, this, [this](QObject *gone) { sight.remove(gone); });
+		}
+	}
+	QHash<QObject *, bool> sight;
 	bool eventFilter(QObject *o, QEvent *e) override {
+		if (e->type() == QEvent::Expose && sight.contains(o)) {
+			const bool seen = static_cast<QQuickWindow *>(o)->isExposed();
+			if (seen && !sight[o]) emit reappeared(o);
+			sight[o] = seen;
+		}
 		if (layered.contains(static_cast<QQuickWindow *>(o))) {
 			if (e->type() == QEvent::Enter) emit musicHover(true);
 			else if (e->type() == QEvent::Leave || e->type() == QEvent::Hide) emit musicHover(false);
@@ -550,6 +584,132 @@ public:
 	Q_INVOKABLE bool exists(const QString &path) const { return QFileInfo::exists(path); }
 	Q_INVOKABLE void watch(const QString &path) { if (QFile::exists(path)) watcher.addPath(path); }
 	Q_INVOKABLE void run(const QStringList &argv) { if (!argv.isEmpty()) QProcess::startDetached(argv.first(), argv.mid(1)); }
+
+	// ---- Web apps (WebApp.qml): each is its shortcut, with X-Awl-Web-App for the address it opens at
+	// and X-Awl-Web-Scope for the part of the site that is the app.
+	static QString appsDir() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/applications"; }
+	static QString appIcons() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/awl/web-app-icons"; }
+	static bool isWebApp(const QString &id) {
+		static const QRegularExpression ok("^awl-web-[a-z0-9-]{1,60}$");
+		return ok.match(id).hasMatch();
+	}
+	// { id, name, url, scope, icon }, or an empty one if it isn't installed
+	Q_INVOKABLE QVariantMap webApp(const QString &id) const {
+		if (!isWebApp(id)) return {};
+		QHash<QString, QString> e;
+		const QStringList lines = read(appsDir() + "/" + id + ".desktop").split('\n');
+		for (const QString &l : lines) {
+			const int eq = l.indexOf('=');
+			if (eq > 0 && !e.contains(l.left(eq))) e[l.left(eq)] = l.mid(eq + 1).replace("\\\\", "\\");
+		}
+		const QUrl url(e.value("X-Awl-Web-App"));
+		if (!web(url)) return {};
+		return { { "id", id }, { "name", e.value("Name") }, { "url", url.toString(QUrl::FullyEncoded) },
+			{ "scope", scopeOf(url, e.value("X-Awl-Web-Scope")) }, { "icon", QUrl::fromLocalFile(e.value("Icon")).toString() } };
+	}
+	Q_INVOKABLE QVariantList webApps() const {
+		QVariantList out;
+		for (const QString &f : QDir(appsDir()).entryList({ "awl-web-*.desktop" }, QDir::Files)) {
+			const QVariantMap a = webApp(f.chopped(8));
+			if (!a.isEmpty()) out << a;
+		}
+		std::sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) {
+			return QString::localeAwareCompare(a.toMap().value("name").toString(), b.toMap().value("name").toString()) < 0; });
+		return out;
+	}
+	// What a page would be as an app. page: what it says about itself (Flare.qml pageSays): { title, name,
+	// manifest, icons: [{ src, sizes }] }. Its manifest and its picture are fetched, then webAppLooked
+	// answers with { name, url, scope, icon (a data: address) }.
+	Q_INVOKABLE void webAppLook(const QString &at, const QVariantMap &page, int id) {
+		const QUrl here(at);
+		if (!web(here)) return;
+		QList<QPair<int, QUrl>> icons;
+		for (const QVariant &v : page.value("icons").toList()) {
+			const QVariantMap i = v.toMap();
+			icons << qMakePair(iconSize(i.value("sizes").toString()), here.resolved(QUrl(i.value("src").toString())));
+		}
+		const QString manifest = page.value("manifest").toString();
+		fetch(manifest.isEmpty() ? QUrl() : here.resolved(QUrl(manifest)), [this, here, page, icons, id](const QByteArray &data, const QUrl &from) {
+			const QJsonObject m = QJsonDocument::fromJson(data).object();
+			QVariantMap a;
+			for (const QString &n : { m.value("short_name").toString(), m.value("name").toString(), page.value("name").toString(),
+					page.value("title").toString(), here.host() })
+				if (a.value("name").toString().isEmpty()) a["name"] = plainName(n);
+			// where it starts: its own say, if that's on this site; else this page
+			QUrl start = m.contains("start_url") ? from.resolved(QUrl(m.value("start_url").toString())) : here;
+			if (!web(start) || !sameSite(start, here)) start = here;
+			a["url"] = start.toString(QUrl::FullyEncoded);
+			a["scope"] = scopeOf(start, m.contains("scope") ? from.resolved(QUrl(m.value("scope").toString())).toString() : QString());
+			// the app's own pictures first, then the page's
+			QList<QPair<int, QUrl>> all;
+			for (const QJsonValue v : m.value("icons").toArray()) {
+				const QJsonObject i = v.toObject();
+				const QString purpose = i.value("purpose").toString();
+				if (!purpose.isEmpty() && !purpose.contains("any") && !purpose.contains("maskable")) continue;
+				all << qMakePair(iconSize(i.value("sizes").toString()) + (purpose == "maskable" ? -1 : 0), from.resolved(QUrl(i.value("src").toString())));
+			}
+			all += icons;
+			// the smallest that is big enough, else the biggest
+			std::stable_sort(all.begin(), all.end(), [](const auto &x, const auto &y) {
+				const bool bx = x.first >= 191, by = y.first >= 191;
+				return bx != by ? bx : bx ? x.first < y.first : x.first > y.first;
+			});
+			QList<QUrl> urls;
+			for (const auto &i : all) if (!urls.contains(i.second)) urls << i.second;
+			urls = urls.mid(0, 5);
+			const QUrl usual = here.resolved(QUrl("/favicon.ico"));
+			if (!urls.contains(usual)) urls << usual;
+			tryIcon(urls, a, id);
+		});
+	}
+	// Puts it in the Start menu: { name, url, scope, icon } as looked up. Gives back its id, or "".
+	Q_INVOKABLE QString installWebApp(const QVariantMap &a) {
+		const QUrl url(a.value("url").toString());
+		if (!web(url)) return {};
+		const QString name = plainName(a.value("name").toString()).isEmpty() ? url.host() : plainName(a.value("name").toString());
+		const QString address = url.toString(QUrl::FullyEncoded);
+		QString slug = name.toLower().replace(QRegularExpression("[^a-z0-9]+"), "-").left(30);
+		slug.remove(QRegularExpression("^-+|-+$"));
+		const QString id = "awl-web-" + (slug.isEmpty() ? QString("app") : slug) + "-"
+			+ QString::fromLatin1(QCryptographicHash::hash(address.toUtf8(), QCryptographicHash::Sha1).toHex().left(6));
+		const QString picture = appIcons() + "/" + id + ".png";
+		QDir().mkpath(appIcons());
+		QSaveFile p(picture);
+		if (!p.open(QIODevice::WriteOnly)) return {};
+		p.write(QByteArray::fromBase64(a.value("icon").toString().section(',', 1).toLatin1()));
+		if (!p.commit()) return {};
+		// how awl starts its apps: through awl-run where that's installed, else this very program
+		QString start = "awl-run flare/flare";
+		if (QStandardPaths::findExecutable("awl-run").isEmpty()) {
+			start = QCoreApplication::applicationFilePath();
+			start.replace(QRegularExpression("([\"`$\\\\])"), "\\\\1").replace("\\", "\\\\").replace("%", "%%");
+			start = '"' + start + '"';
+		}
+		const QString text = "[Desktop Entry]\nType=Application\nName=" + QString(name).replace("\\", "\\\\")
+			+ "\nComment=Web app: " + url.host() + "\nExec=" + start + " --app=" + id + "\nIcon=" + picture
+			+ "\nTerminal=false\nCategories=Network;\nStartupWMClass=" + id
+			+ "\nX-Awl-Web-App=" + address + "\nX-Awl-Web-Scope=" + scopeOf(url, a.value("scope").toString()) + "\n";
+		if (!write(appsDir() + "/" + id + ".desktop", text)) return {};
+		for (const QVariant &v : webApps()) // the same one, under its old name
+			if (v.toMap().value("url") == address && v.toMap().value("id") != id) removeWebApp(v.toMap().value("id").toString());
+		emit webAppsChanged();
+		return id;
+	}
+	Q_INVOKABLE void removeWebApp(const QString &id) {
+		if (!isWebApp(id)) return;
+		QFile::remove(appsDir() + "/" + id + ".desktop");
+		QFile::remove(appIcons() + "/" + id + ".png");
+		emit webAppsChanged();
+	}
+	// Shows a window as an app of its own: a window's app id is the program's at the moment it appears.
+	Q_INVOKABLE void showAs(QObject *object, const QString &id) {
+		auto *w = qobject_cast<QQuickWindow *>(object);
+		if (!w) return;
+		const QString own = QGuiApplication::desktopFileName();
+		if (isWebApp(id)) QGuiApplication::setDesktopFileName(id);
+		w->show();
+		QGuiApplication::setDesktopFileName(own);
+	}
 
 	// Ad blocker
 	Q_INVOKABLE void attach(QObject *profileObject) {
@@ -651,9 +811,12 @@ signals:
 	void fileChanged(const QString &path);
 	void extensionsChanged();
 	void extensionError(const QString &message);
-	void opened(const QString &url); // another `flare <url>` was started
+	void opened(const QString &url); // another `flare <url>` (or --app=ID) was started
 	void musicMessage(const QString &line); // a line from awl (MusicHost.qml answers)
 	void musicHover(bool on); // the cursor came onto the music surface, or left it
+	void reappeared(QObject *window);
+	void webAppsChanged();
+	void webAppLooked(int id, const QVariantMap &app); // answers webAppLook
 	void loginsChanged();
 	void loginsListed(const QVariantList &logins);
 	void done(int id, bool ok, const QString &value); // answers saveLogin and password
@@ -678,6 +841,95 @@ public:
 		return !err;
 	}
 private:
+	// ---- web apps
+	static bool web(const QUrl &u) { return u.isValid() && (u.scheme() == "https" || u.scheme() == "http") && !u.host().isEmpty(); }
+	static bool sameSite(const QUrl &a, const QUrl &b) { return a.scheme() == b.scheme() && a.host() == b.host() && a.port() == b.port(); }
+	static QString plainName(QString n) { return n.replace(QRegularExpression("[\\x{00}-\\x{1f}\\x{7f}]"), " ").simplified().left(60); }
+	// The part of the site that is the app: what it says, if its first page is in it; else the whole site
+	static QString scopeOf(const QUrl &start, const QString &said) {
+		const QUrl s = QUrl(said).adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment);
+		if (web(s) && sameSite(s, start) && s.path().startsWith('/') && start.path().startsWith(s.path())) return s.toString(QUrl::FullyEncoded);
+		return start.resolved(QUrl("/")).toString(QUrl::FullyEncoded);
+	}
+	// "192x192 512x512" → 512; "any" (a drawing, sharp at any size) → 512
+	static int iconSize(const QString &sizes) {
+		int best = 0;
+		for (const QString &s : sizes.toLower().split(' ', Qt::SkipEmptyParts)) best = std::max(best, s == "any" ? 512 : s.section('x', 0, 0).toInt());
+		return best;
+	}
+	void fetch(const QUrl &url, std::function<void(const QByteArray &, const QUrl &)> then) {
+		if (!web(url) && url.scheme() != "data") { then({}, url); return; }
+		QNetworkRequest r(url);
+		r.setTransferTimeout(8000);
+		if (profile) r.setHeader(QNetworkRequest::UserAgentHeader, profile->httpUserAgent());
+		auto *reply = net.get(r);
+		connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 got, qint64) { if (got > (8 << 20)) reply->abort(); });
+		connect(reply, &QNetworkReply::finished, this, [reply, then] {
+			reply->deleteLater();
+			then(reply->error() == QNetworkReply::NoError ? reply->readAll() : QByteArray(), reply->url());
+		});
+	}
+	void tryIcon(QList<QUrl> urls, QVariantMap a, int id) {
+		if (urls.isEmpty()) { looked(a, QImage(), id); return; }
+		const QUrl next = urls.takeFirst();
+		fetch(next, [this, urls, a, id](const QByteArray &data, const QUrl &) {
+			const QImage i = picture(data);
+			if (i.isNull()) tryIcon(urls, a, id); else looked(a, i, id);
+		});
+	}
+	// Only the kinds sites use: Qt here can read many more, which nothing from the web should reach.
+	static QImage picture(QByteArray data) {
+		QBuffer b(&data);
+		b.open(QIODevice::ReadOnly);
+		QImageReader r(&b);
+		static const QList<QByteArray> kinds { "png", "jpeg", "webp", "ico", "svg", "gif", "bmp" };
+		if (data.isEmpty() || !kinds.contains(r.format())) return {};
+		const QSize size = r.size();
+		if (size.width() > 4096 || size.height() > 4096) return {};
+		if (r.format() == "svg") {
+			if (!size.isEmpty()) r.setScaledSize(size.scaled(256, 256, Qt::KeepAspectRatio));
+			return r.read();
+		}
+		QImage best = r.read(); // an .ico has several sizes
+		for (int n = 0; n < 16 && r.format() == "ico" && r.jumpToNextImage(); ++n) {
+			const QImage i = r.read();
+			if (i.width() > best.width()) best = i;
+		}
+		return best;
+	}
+	// The picture as an app's: 256 across. A tiny one (a tab's icon) goes on a tile, and with none at
+	// all the tile has the name's first letter.
+	void looked(QVariantMap a, const QImage &from, int id) {
+		QImage out(256, 256, QImage::Format_ARGB32_Premultiplied);
+		out.fill(Qt::transparent);
+		QPainter p(&out);
+		p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform | QPainter::TextAntialiasing);
+		const bool small = std::max(from.width(), from.height()) < 96;
+		if (small) {
+			QPainterPath tile;
+			tile.addRoundedRect(QRectF(8, 8, 240, 240), 56, 56);
+			p.fillPath(tile, QColor("#2c2938"));
+		}
+		if (!from.isNull()) {
+			const int most = small ? 128 : 256;
+			const QImage i = from.scaled(most, most, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+			p.drawImage((256 - i.width()) / 2, (256 - i.height()) / 2, i);
+		} else {
+			QFont f = QGuiApplication::font();
+			f.setPixelSize(140);
+			f.setBold(true);
+			p.setFont(f);
+			p.setPen(QColor("#ff8a3d"));
+			p.drawText(QRect(0, 0, 256, 256), Qt::AlignCenter, a.value("name").toString().left(1).toUpper());
+		}
+		p.end();
+		QByteArray png;
+		QBuffer b(&png);
+		b.open(QIODevice::WriteOnly);
+		out.save(&b, "PNG");
+		a["icon"] = "data:image/png;base64," + QString::fromLatin1(png.toBase64());
+		emit webAppLooked(id, a);
+	}
 	QString keyErr;
 	bool triedKeyring = false;
 	// A .crx is a zip with a signed header in front: drop the header.
@@ -789,7 +1041,7 @@ int main(int argc, char *argv[]) {
 	server.listen(sock);
 
 	Native native;
-	native.bg = musicOnly;
+	native.bg = musicOnly || first.startsWith("--app="); // a web app opens without the browser's window
 	// awl's music: a line of JSON each way
 	const QString musicSock = rt.isEmpty() ? "flare-music-" + QString::number(getuid()) : rt + "/flare-music.sock";
 	QLocalServer::removeServer(musicSock);

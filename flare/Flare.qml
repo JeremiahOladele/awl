@@ -26,6 +26,7 @@ Window {
 	property bool full: false                 // a page asked for fullscreen (video)
 	property var views: ({})                  // tab id → its page, made the first time the tab is shown
 	property var curView: null
+	readonly property alias pageBars: bars
 	readonly property var curTab: Fl.view(Fl.ws().active)
 	readonly property string curUrl: curView ? curView.url.toString() : ""
 	property var live: ({})                   // download id → live request
@@ -251,6 +252,7 @@ Window {
 		WebEngineView {
 			id: v
 			property string tabId
+			readonly property var bars: win.pageBars
 			property var pendingPerm: null
 			property int found: 0
 			property int foundAt: 0
@@ -284,10 +286,7 @@ Window {
 			onPermissionRequested: p => { if (!win.sharing(p)) v.pendingPerm = p; }
 			onDesktopMediaRequested: r => win.shareScreen(r)
 			onFindTextFinished: r => { found = r.numberOfMatches; foundAt = r.activeMatch; }
-			onJavaScriptConsoleMessage: (level, message) => {
-				if (!message.startsWith(win.tok)) return;
-				try { win.pwMessage(v, JSON.parse(message.slice(win.tok.length))); } catch (e) {}
-			}
+			onJavaScriptConsoleMessage: (level, message) => win.pageMessage(v, message)
 			onRenderProcessTerminated: (status, code) => {
 				if (status !== WebEngineView.NormalTerminationStatus && v === win.curView) win.say("This page stopped working", "Reload", () => v.reload());
 			}
@@ -300,8 +299,10 @@ Window {
 		Window {
 			id: pw
 			property alias view: pv
+			property var over: win // the window it was opened from: Flare's, or a web app's
+			transientParent: over
 			width: 520; height: 680
-			visible: true
+			visible: false // showAs
 			color: Fl.bg
 			title: pv.title
 			WebEngineView {
@@ -335,6 +336,21 @@ Window {
 		return true;
 	}
 
+	// a page drawn anew, its window back in sight (main.cpp watchSight)
+	function redraw(v: var): void {
+		if (!v || !v.visible) return;
+		const typing = v.activeFocus; // the keys stay with the page
+		v.visible = false;
+		Qt.callLater(() => { v.visible = true; if (typing) v.forceActiveFocus(); });
+	}
+	Connections {
+		target: Native
+		function onReappeared(window) { if (window === win) { win.redraw(win.curView); Qt.callLater(win.sync); } }
+	}
+	function pageMessage(v: var, message: string): void {
+		if (!message.startsWith(tok)) return;
+		try { pwMessage(v, JSON.parse(message.slice(tok.length))); } catch (e) {}
+	}
 	function pwMessage(v: var, m: var): void {
 		const h = m.host;
 		if (m.kind === "user") {
@@ -349,10 +365,9 @@ Window {
 			Native.password(have.host, user, Fl.ask((ok, pw) => { if (!ok || pw !== m.pass) v.pendingSave = offer; }));
 		} else if (m.kind === "focus") {
 			v.fillOffer = m.top && loginsFor(h).length ? { host: h, x: m.x, y: m.y, w: m.w, h: m.h } : null;
-			hideOffer.stop();
-		} else if (m.kind === "blur") hideOffer.restart();
+			v.bars.fieldFocused();
+		} else if (m.kind === "blur") v.bars.fieldLeft();
 	}
-	Timer { id: hideOffer; interval: 250; onTriggered: if (win.curView && !fillMenu.hovered && win.active) win.curView.fillOffer = null }
 	function fill(v: var, l: var): void {
 		v.fillOffer = null;
 		Native.password(l.host, l.user, Fl.ask((ok, pass) => {
@@ -399,7 +414,7 @@ Window {
 				v.lifecycleState = Fl.lowPower && !v.recentlyAudible ? WebEngineView.LifecycleState.Frozen : WebEngineView.LifecycleState.Active;
 			}
 		}
-		if (curView !== cur) { curView = cur; find.close(); }
+		if (curView !== cur) { curView = cur; bars.find.close(); }
 	}
 	Connections {
 		target: Fl
@@ -441,16 +456,66 @@ Window {
 		win.requestActivate();
 	}
 	function newWindow(req: var, from: var): void {
-		if (req.destination === WebEngineNewWindowRequest.InNewDialog) {
-			const p = popupComp.createObject(win);
-			req.openIn(p.view);
-			return;
-		}
+		if (req.destination === WebEngineNewWindowRequest.InNewDialog) return popup(req, win, "");
+		if (!win.visible) showBrowser(); // from a web app, or a window it opened
 		const prev = Fl.ws().active;
 		const t = Fl.newTab("", "web", from ? from.tabId : prev);
 		req.openIn(viewFor(t.id, true));
 		if (req.destination === WebEngineNewWindowRequest.InNewBackgroundTab) Fl.activate(prev);
 	}
+	function popup(req: var, over: var, app: string): void {
+		const p = popupComp.createObject(over, { over: over });
+		req.openIn(p.view);
+		Native.showAs(p, app);
+	}
+
+	// ---------------------------------------------------------------- web apps
+	// A site installed from its page: a shortcut in the Start menu (main.cpp) that opens it in a window
+	// of its own (WebApp.qml). Signed in as in Flare, being one of its windows.
+	property var installed: []  // { id, name, url, scope, icon }
+	property var webWindows: [] // the ones open
+	readonly property var appHere: installed.find(a => curUrl.startsWith(a.scope)) ?? null // the app the page you're on belongs to
+	function refreshApps(): void { installed = Native.webApps(); }
+	// Not children of Flare's window: that one appearing would show them all over again, as Flare's
+	QtObject { id: webHolder }
+	Component { id: webAppComp; WebApp { profile: win.profile; browser: win } }
+	// req: a new window asked for by a page of the app; without one, the app itself: the window it has
+	// open, or a new one
+	function openApp(id: string, req: var): void {
+		const app = Native.webApp(id);
+		if (!app.id) { showBrowser(); say("That web app isn't installed any more", "", null); return; }
+		const open = webWindows.find(w => w.app.id === id);
+		if (open && !req) { open.comeForward(); return; }
+		const w = webAppComp.createObject(webHolder, { app: app, key: Fl.newId("a") });
+		webWindows = webWindows.concat([w]);
+		if (req) req.openIn(w.view); else w.view.url = app.url;
+		Native.showAs(w, id);
+	}
+	function appClosed(w: var): void {
+		webWindows = webWindows.filter(x => x !== w);
+		w.destroy();
+		if (!win.visible && !webWindows.length && !musicHost.inUse) { Fl.saveNow(); Qt.quit(); }
+	}
+	function showBrowser(): void {
+		const hidden = !win.visible;
+		win.visible = true;
+		win.raise(); win.requestActivate();
+		toFront.interval = hidden ? 350 : 60; // a window just shown needs a moment to be there
+		toFront.restart();
+	}
+	// What a page says about itself as an app, for Native.webAppLook
+	readonly property string pageSays: `(() => {
+		const meta = n => { const m = document.querySelector('meta[name="' + n + '"], meta[property="' + n + '"]'); return m ? String(m.content || '') : ''; };
+		const links = [...document.querySelectorAll('link[rel][href]')].filter(l => /(^|\\s)(icon|apple-touch-icon(-precomposed)?)(\\s|$)/i.test(l.rel));
+		const m = document.querySelector('link[rel~="manifest"][href]');
+		return { title: document.title, name: meta('application-name') || meta('apple-mobile-web-app-title') || meta('og:site_name'), manifest: m ? m.href : '',
+			icons: links.slice(0, 20).map(l => ({ src: l.href, sizes: l.sizes.value || (/apple/i.test(l.rel) ? '180x180' : /svg/i.test(l.type) || /\\.svg($|\\?)/i.test(l.href) ? 'any' : '32x32') })) };
+	})()`
+	Connections {
+		target: Native
+		function onWebAppsChanged() { win.refreshApps(); }
+	}
+
 	// Opens an address in the tab you're on (a new-tab page becomes that site).
 	function go(url: string): void {
 		const t = Fl.tab(Fl.ws().active);
@@ -485,6 +550,13 @@ Window {
 			if ((p.signinHosts ?? []).includes(host) && (p.authorize ?? []).some(a => a.startsWith("*") ? path.includes(a.slice(1)) : path.startsWith(a))) return true;
 		}
 		return false;
+	}
+	// Flare started again: with an address, a web app (--app=ID), or nothing
+	function opened(what: string): void {
+		if (what.startsWith("--app=")) { openApp(what.slice(6), null); return; }
+		const hidden = !win.visible;
+		showBrowser();
+		if (what) openOutside(what); else if (!hidden) Fl.newTab("", "home", "");
 	}
 	function openOutside(url: string): void {
 		if (!url || !accountFor(url)) { if (url) open(url); return; }
@@ -604,7 +676,9 @@ Window {
 		updateScripts();
 		Qt.callLater(refreshLogins);
 		Native.setLimits(Fl.capMem, Fl.capCpu);
-		if (startUrl) openOutside(startUrl);
+		Native.watchSight(win);
+		refreshApps();
+		if (startUrl) opened(startUrl);
 		sync();
 		if (curTab && curTab.kind === "home") Qt.callLater(() => home.focusSearch());
 		// for testing: FLARE_TEST_POP=perf|ads|dark|ext|wall|ws opens that panel
@@ -622,26 +696,36 @@ Window {
 		onTriggered: {
 			const step = left.shift(); left = left;
 			console.log("test step", step, "keyring:", Native.keyringError || "ok", "logins:", win.logins.length);
-			if (step === "save" && saveBar.p) saveBar.done("save");
+			if (step === "save" && bars.saveBar.p) bars.saveBar.done("save");
 			if (step === "page") Fl.openPage("passwords");
 			if (step === "side") Fl.toSidebar(Fl.ws().active);
 			if (step === "back") Fl.activate("t1");
 			if (step === "focus" && win.curView) win.curView.runJavaScript("u.value=''; p.value=''; u.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));");
 			if (step === "check" && win.curView) win.curView.runJavaScript("u.value + ' / ' + p.value.length", r => console.log("fields now", r));
 			if (step === "new") side.newTab();
+			if (step === "app") appPop.start();
+			if (step === "again") { appPop.again = true; appPop.look(); }
+			if (step === "install") appPop.install();
+			if (step.startsWith("web") && webWindows.length) { // the newest web app window: its buttons
+				const w = webWindows[webWindows.length - 1];
+				if (step === "webmenu") w.menu.open = !w.menu.open;
+				if (step === "webmax") w.maximize();
+				if (step === "webmin") win.sendAway(w.app.id);
+				if (step === "webclose") w.close();
+			}
 			if (step === "slim") side.toggle();
 			if (step === "full") win.full = !win.full;
 			if (step === "music") Fl.set("music", !Fl.s("music"));
 			if (["perf", "ext", "downloads", "settings"].includes(step)) side.tool(step);
-			if (step === "fill") console.log("fill menu shows", fillMenu.visible, fillMenu.list.length);
-			if (step === "fill" && fillMenu.list.length) win.fill(win.curView, fillMenu.list[0]);
+			if (step === "fill") console.log("fill menu shows", bars.fillMenu.visible, bars.fillMenu.list.length);
+			if (step === "fill" && bars.fillMenu.list.length) win.fill(win.curView, bars.fillMenu.list[0]);
 		}
 	}
-	// Closed while awl's built-in music is in use: the window goes and its pages stop, but Flare stays
-	// for the music (MusicHost.qml). Otherwise it quits.
+	// Closed while awl's built-in music is in use, or a web app is open: the window goes and its pages
+	// stop, but Flare stays for those (MusicHost.qml, WebApp.qml). Otherwise it quits.
 	onClosing: close => {
 		Fl.saveNow();
-		if (!musicHost.inUse) { Qt.quit(); return; }
+		if (!musicHost.inUse && !webWindows.length) { Qt.quit(); return; }
 		close.accepted = false;
 		win.full = false;
 		win.visible = false;
@@ -654,14 +738,7 @@ Window {
 	onVisibleChanged: if (visible) { sync(); if (music.shown) music.use(); }
 	Connections {
 		target: Native
-		function onOpened(url) {
-			const hidden = !win.visible;
-			win.visible = true;
-			win.raise(); win.requestActivate();
-			if (url) win.openOutside(url); else if (!hidden) Fl.newTab("", "home", "");
-			toFront.interval = hidden ? 350 : 60; // a window just shown needs a moment to be there
-			toFront.restart();
-		}
+		function onOpened(url) { win.opened(url); }
 		function onBlockedChanged() { win.adRev++; }
 		function onExtensionError(m) { win.say(m, "", null); }
 		function onExtensionsChanged() { ext.rev++; }
@@ -681,23 +758,22 @@ Window {
 	Shortcut { sequence: "Alt+Right"; onActivated: win.curView && win.curView.goForward() }
 	Shortcut { sequence: "Ctrl+Tab"; onActivated: win.step(1) }
 	Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.step(-1) }
-	Shortcut { sequence: "Ctrl+F"; onActivated: find.openIt() }
+	Shortcut { sequence: "Ctrl+F"; onActivated: bars.find.openIt() }
 	Shortcut { sequence: "Ctrl+B"; onActivated: side.toggle() }
 	Shortcut { sequence: "Ctrl+J"; onActivated: Fl.openDownloads() }
 	Shortcut { sequence: "Ctrl+,"; onActivated: Fl.openSettings() }
 	Shortcut { sequence: "Ctrl+M"; onActivated: Fl.set("music", !Fl.s("music")) }
 	function closePanels(): void {
-		for (const p of [perfPop, adsPop, darkPop, extPop, extPage, wallPop, wsPop]) p.open = false;
+		for (const p of [perfPop, adsPop, darkPop, appPop, extPop, extPage, wallPop, wsPop]) p.open = false;
 		if (Fl.s("music")) Fl.set("music", false); // it keeps playing
 		if (win.curView) win.curView.fillOffer = null;
 	}
 	// a short message at the bottom, with an optional button
 	function say(text: string, actionText: string, action: var): void {
-		toastText.text = text;
-		toast.actionText = actionText;
-		toast.action = action;
-		toast.opacity = 1;
-		toastTimer.restart();
+		// in the web app you're in, if you're in one; what the button does is in Flare's own window
+		const w = webWindows.find(w => w.active);
+		if (w) w.say(text, actionText, action ? () => { win.showBrowser(); action(); } : null);
+		else toast.say(text, actionText, action);
 	}
 	function setScale(v: real): void { Fl.set("uiScale", Math.round(Math.max(0.6, Math.min(2, v)) * 10) / 10); say("Size " + Math.round(Fl.s("uiScale") * 100) + "%", "Reset", () => win.setScale(1)); }
 	function zoomPage(d: real): void { if (win.curView) { win.curView.pageZoom = Math.round(Math.max(0.3, Math.min(3, d ? win.curView.pageZoom + d : 1)) * 10) / 10; say("Page " + Math.round(win.curView.pageZoom * 100) + "%", "", null); } }
@@ -709,29 +785,30 @@ Window {
 	Shortcut { sequence: "F11"; onActivated: win.toggleFull() }
 	function toggleFull(): void { win.visibility = win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen; }
 	// Cover the screen, or back to the size it had (awl_maximize in hyprland.lua)
-	function maximize(): void { Native.run(["hyprctl", "eval", `awl_maximize_pid(${Native.pid})`]); }
+	function maximize(): void { onWindow("awl-flare", "awl_maximize(window.address)"); }
 	function splitPick(): void { Native.run(["hyprctl", "eval", `awl_split_pick_pid(${Native.pid})`]); } // maximize held: split screen
+	// Runs `what` (Lua, for Hyprland) on Flare's window with that app id: the one you're in, if it has several
+	function onWindow(appId: string, what: string): void {
+		Native.run(["hyprctl", "eval", `local window
+		local function ours(w) return w and w.pid == ${Native.pid} and w.class == "${appId}" end
+		for _, w in ipairs(hl.get_windows()) do if ours(w) then window = window or w end end
+		if ours(hl.get_active_window()) then window = hl.get_active_window() end
+		if window then ${what} end`]);
+	}
 	// Opened from another app (a link in Discord): Hyprland doesn't let a window bring itself
 	// forward, so it's asked to, as awl's dock does: back from minimized, and focused
 	Timer { id: toFront; onTriggered: win.comeForward() }
-	function comeForward(): void {
-		Native.run(["hyprctl", "eval", `for _, window in ipairs(hl.get_windows()) do
-			if window.pid == ${Native.pid} then
-				if window.workspace.name:find("special:minimized", 1, true) then
-					hl.dispatch(hl.dsp.window.move({ workspace = hl.get_active_workspace().id, follow = false, window = "address:" .. window.address }))
-				end
-				hl.dispatch(hl.dsp.focus({ window = "address:" .. window.address }))
-				break
+	function comeForward(): void { bringForward("awl-flare"); }
+	function bringForward(appId: string): void {
+		onWindow(appId, `if window.workspace.name:find("special:minimized", 1, true) then
+				hl.dispatch(hl.dsp.window.move({ workspace = hl.get_active_workspace().id, follow = false, window = "address:" .. window.address }))
 			end
-		end`]);
+			hl.dispatch(hl.dsp.focus({ window = "address:" .. window.address }))`);
 	}
 	// Out of sight until the dock or Alt+Tab brings it back (awl's way of minimizing)
-	function minimize(): void {
-		Native.run(["hyprctl", "eval", `for _, window in ipairs(hl.get_windows()) do
-			if window.pid == ${Native.pid} then
-				hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized-" .. window.address, follow = false, window = "address:" .. window.address }))
-			end
-		end`]);
+	function minimize(): void { sendAway("awl-flare"); }
+	function sendAway(appId: string): void {
+		onWindow(appId, `hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized-" .. window.address, follow = false, window = "address:" .. window.address }))`);
 	}
 	Repeater {
 		model: 9
@@ -743,8 +820,8 @@ Window {
 	Shortcut {
 		sequence: "Esc"
 		onActivated: {
-			for (const p of [perfPop, adsPop, darkPop, extPop, wallPop, wsPop, extPage]) if (p.open) { p.open = false; return; }
-			if (find.visible) { find.close(); return; }
+			for (const p of [perfPop, adsPop, darkPop, appPop, extPop, wallPop, wsPop, extPage]) if (p.open) { p.open = false; return; }
+			if (bars.find.visible) { bars.find.close(); return; }
 			if (win.full && win.curView) { win.curView.triggerWebAction(WebEngineView.ExitFullScreen); return; }
 			if (win.curView && win.curView.loading) win.curView.stop();
 		}
@@ -963,6 +1040,14 @@ Window {
 						MouseArea { id: addHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { Native.installFromStore(parent.storeId); win.say("Adding the extension…", "", null); } }
 					}
 					Btn {
+						width: 28; height: 28; iconSize: 15; icon: "install"
+						visible: win.curTab && win.curTab.kind === "web" && /^https?:/.test(win.curUrl) && bar.width > 280 // else the address needs the room
+						on: win.appHere !== null
+						plate: appPop.open
+						tip: win.appHere ? win.appHere.name + " is installed" : "Install this site as an app"
+						onClicked: appPop.open ? appPop.open = false : appPop.start()
+					}
+					Btn {
 						width: 28; height: 28; iconSize: 15; icon: "shield"
 						readonly property int n: { win.adRev; return win.curView ? Native.blockedOn(Fl.rawHost(win.curUrl)) : 0; }
 						readonly property bool allowed: { Fl.rev; return Fl.s("allowAds").includes(Fl.host(win.curUrl)); }
@@ -1058,6 +1143,8 @@ Window {
 				anchors.fill: parent
 				visible: win.curTab && win.curTab.kind === "settings"
 				onAdsSwitched: win.updateScripts()
+				apps: win.installed
+				onOpenApp: id => win.openApp(id, null)
 			}
 			PasswordsPage {
 				anchors.fill: parent
@@ -1066,200 +1153,21 @@ Window {
 				onChanged: win.refreshLogins()
 			}
 
-			// after signing in: save the password?
-			Rectangle {
-				id: saveBar
-				readonly property var p: win.curView ? win.curView.pendingSave : null
-				visible: !!p
-				anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 14 }
-				width: Math.min(parent.width - 40, saveRow.width + 32)
-				height: 52
-				radius: 14
-				color: Fl.panel
-				border.width: 1
-				border.color: Qt.rgba(1, 1, 1, 0.12)
+			// what a page asks, over it: save a password, fill one in, use the camera..., and find in page
+			PageBars {
+				id: bars
+				anchors.fill: parent
 				z: 5
-				function done(how: string): void {
-					const q = p;
-					win.curView.pendingSave = null;
-					if (how === "save") Native.saveLogin(q.host, q.user, q.pass, Fl.ask(ok => ok
-						? win.say("Password saved for " + q.host, "Passwords", () => Fl.openPage("passwords"))
-						: win.say("Couldn't save: the keyring isn't answering", "", null)));
-					if (how === "never") Fl.toggleIn("neverSave", q.host);
-				}
-				Row {
-					id: saveRow
-					anchors.centerIn: parent
-					spacing: 10
-					Ico { anchors.verticalCenter: parent.verticalCenter; d: Fl.icons.key; size: 18; color: Fl.accent }
-					Text {
-						anchors.verticalCenter: parent.verticalCenter
-						text: saveBar.p ? (saveBar.p.update ? "Update the saved password for " : "Save the password for ") + "<b>" + (saveBar.p.user || "this login") + "</b> on " + saveBar.p.host + "?" : ""
-						textFormat: Text.StyledText
-						color: Fl.text
-						font.pixelSize: 13
-					}
-					Pill { anchors.verticalCenter: parent.verticalCenter; text: "Never here"; visible: saveBar.p && !saveBar.p.update; onClicked: saveBar.done("never") }
-					Pill { anchors.verticalCenter: parent.verticalCenter; text: "Not now"; onClicked: saveBar.done("no") }
-					Pill { anchors.verticalCenter: parent.verticalCenter; text: saveBar.p && saveBar.p.update ? "Update" : "Save"; primary: true; onClicked: saveBar.done("save") }
-				}
-			}
-
-			// a login field got focus: your saved logins for this site
-			Rectangle {
-				id: fillMenu
-				readonly property var o: win.curView ? win.curView.fillOffer : null
-				readonly property real z0: win.curView ? win.curView.pageZoom : 1
-				readonly property var list: o ? win.loginsFor(o.host) : []
-				property bool hovered: fillHover.hovered
-				visible: !!o && list.length > 0
-				x: o ? Math.max(4, Math.min(parent.width - width - 4, o.x * z0)) : 0
-				y: o ? Math.min(parent.height - height - 4, (o.y + o.h) * z0 + 6) : 0
-				width: 280
-				height: fillCol.height + 12
-				radius: 12
-				color: Fl.panel
-				border.width: 1
-				border.color: Qt.rgba(1, 1, 1, 0.12)
-				z: 6
-				HoverHandler { id: fillHover }
-				Column {
-					id: fillCol
-					x: 6; y: 6
-					width: parent.width - 12
-					Text { text: "Saved logins"; color: Fl.muted; font.pixelSize: 11; leftPadding: 8; topPadding: 2; bottomPadding: 4 }
-					Repeater {
-						model: fillMenu.list
-						Rectangle {
-							required property var modelData
-							width: fillCol.width; height: 36; radius: 8
-							color: pick.containsMouse ? Fl.raised : "transparent"
-							Ico { x: 9; anchors.verticalCenter: parent.verticalCenter; d: Fl.icons.key; size: 15; color: Fl.accent }
-							Text { x: 34; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 42; elide: Text.ElideRight; text: parent.modelData.user || "(no user name)"; color: Fl.text; font.pixelSize: 13 }
-							MouseArea { id: pick; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.fill(win.curView, parent.modelData) }
-						}
-					}
-					Rectangle { width: fillCol.width; height: 1; color: Fl.line }
-					Rectangle {
-						width: fillCol.width; height: 32; radius: 8
-						color: manage.containsMouse ? Fl.raised : "transparent"
-						Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Manage passwords"; color: Fl.muted; font.pixelSize: 12 }
-						MouseArea { id: manage; anchors.fill: parent; hoverEnabled: true; onClicked: { win.curView.fillOffer = null; Fl.openPage("passwords"); } }
-					}
-				}
-			}
-
-			// a site asks for the camera, microphone, location...
-			Rectangle {
-				id: ask
-				readonly property var p: win.curView ? win.curView.pendingPerm : null
-				visible: p !== null && p !== undefined
-				anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 14 }
-				width: Math.min(parent.width - 40, askRow.width + 32)
-				height: 52
-				radius: 14
-				color: Fl.panel
-				border.width: 1
-				border.color: Qt.rgba(1, 1, 1, 0.12)
-				function what(t: var): string {
-					const P = WebEnginePermission.PermissionType;
-					const names = {};
-					try {
-						names[P.MediaAudioCapture] = "use your microphone";
-						names[P.MediaVideoCapture] = "use your camera";
-						names[P.MediaAudioVideoCapture] = "use your camera and microphone";
-						names[P.DesktopVideoCapture] = "see your screen";
-						names[P.DesktopAudioVideoCapture] = "see and hear your screen";
-						names[P.Geolocation] = "know your location";
-						names[P.Notifications] = "show notifications";
-						names[P.ClipboardReadWrite] = "read your clipboard";
-						names[P.MouseLock] = "lock your mouse pointer";
-						names[P.LocalFontsAccess] = "see your fonts";
-					} catch (e) {}
-					return names[t] || "use something on your computer";
-				}
-				function done(yes: bool): void { yes ? p.grant() : p.deny(); win.curView.pendingPerm = null; }
-				Row {
-					id: askRow
-					anchors.centerIn: parent
-					spacing: 12
-					Text {
-						anchors.verticalCenter: parent.verticalCenter
-						text: ask.p ? "<b>" + Fl.host(ask.p.origin.toString()) + "</b> wants to " + ask.what(ask.p.permissionType) : ""
-						textFormat: Text.StyledText
-						color: Fl.text
-						font.pixelSize: 13
-					}
-					Pill { anchors.verticalCenter: parent.verticalCenter; text: "Block"; onClicked: ask.done(false) }
-					Pill { anchors.verticalCenter: parent.verticalCenter; text: "Allow"; primary: true; onClicked: ask.done(true) }
-				}
-			}
-
-			// find in page
-			Rectangle {
-				id: find
-				visible: false
-				anchors { right: parent.right; top: parent.top; margins: 12 }
-				width: 320; height: 44; radius: 12
-				color: Fl.panel
-				border.width: 1
-				border.color: Qt.rgba(1, 1, 1, 0.12)
-				function openIt(): void { if (!win.curView) return; visible = true; findIn.forceActiveFocus(); findIn.selectAll(); }
-				function close(): void { if (!visible) return; visible = false; if (win.curView) win.curView.findText(""); }
-				TextInput {
-					id: findIn
-					anchors { left: parent.left; leftMargin: 14; right: findTools.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
-					color: Fl.text; font.pixelSize: 13; clip: true; selectByMouse: true
-					onTextChanged: if (win.curView) win.curView.findText(text)
-					Keys.onReturnPressed: e => win.curView && win.curView.findText(text, e.modifiers & Qt.ShiftModifier ? WebEngineView.FindBackward : 0)
-					Keys.onEscapePressed: find.close()
-					Text { visible: !findIn.text; text: "Find in page"; color: Fl.muted; font.pixelSize: 13 }
-				}
-				Row {
-					id: findTools
-					anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
-					Text { anchors.verticalCenter: parent.verticalCenter; visible: findIn.text !== ""; text: win.curView ? (win.curView.found ? win.curView.foundAt + "/" + win.curView.found : "0") : ""; color: Fl.muted; font.pixelSize: 12; rightPadding: 4 }
-					Btn { width: 30; height: 30; icon: "up"; iconSize: 14; onClicked: win.curView.findText(findIn.text, WebEngineView.FindBackward) }
-					Btn { width: 30; height: 30; icon: "down"; iconSize: 14; onClicked: win.curView.findText(findIn.text) }
-					Btn { width: 30; height: 30; icon: "close"; iconSize: 12; onClicked: find.close() }
-				}
+				browser: win
+				view: win.curView
+				windowActive: win.active
+				onOpenPasswords: Fl.openPage("passwords")
 			}
 		}
 	}
 
 	// ---------------------------------------------------------------- toast
-	Rectangle {
-		id: toast
-		property var action: null
-		property string actionText
-		visible: opacity > 0
-		opacity: 0
-		Behavior on opacity { NumberAnimation { duration: 150 } }
-		anchors { horizontalCenter: body.horizontalCenter; bottom: parent.bottom; bottomMargin: 22 }
-		width: toastRow.width + 28
-		height: 42
-		radius: 14
-		color: Fl.raised
-		border.width: 1
-		border.color: Qt.rgba(1, 1, 1, 0.1)
-		z: 60
-		Row {
-			id: toastRow
-			anchors.centerIn: parent
-			spacing: 12
-			Text { id: toastText; anchors.verticalCenter: parent.verticalCenter; color: Fl.text; font.pixelSize: 13 }
-			Text {
-				visible: toast.action !== null
-				anchors.verticalCenter: parent.verticalCenter
-				text: toast.actionText
-				color: "#ffb380"
-				font.pixelSize: 13
-				font.weight: Font.DemiBold
-				MouseArea { anchors { fill: parent; margins: -8 } cursorShape: Qt.PointingHandCursor; onClicked: { if (toast.action) toast.action(); toast.opacity = 0; } }
-			}
-		}
-		Timer { id: toastTimer; interval: 4500; onTriggered: toast.opacity = 0 }
-	}
+	Toast { id: toast; anchors { horizontalCenter: body.horizontalCenter; bottom: parent.bottom; bottomMargin: 22 } }
 
 	// ---------------------------------------------------------------- suggestions while typing in the address bar
 	// Sites you visit often that match, then DuckDuckGo's suggestions for what's typed (what a search
@@ -1454,6 +1362,85 @@ Window {
 			readonly property bool allowed: { Fl.rev; return Fl.s("allowAds").includes(adsPop.site); }
 			text: allowed ? "Block ads on " + adsPop.site + " again" : "Allow ads on " + adsPop.site
 			onClicked: { Fl.toggleIn("allowAds", adsPop.site); win.updateScripts(); if (win.curView) win.curView.reload(); }
+		}
+	}
+
+	// The site as an app: its name and picture looked up, then put in the Start menu
+	TopPop {
+		id: appPop
+		property var found: null // { name, url, scope, icon }
+		property int asked: 0
+		property bool again: false // the site is installed, and this page is to be another one
+		function start(): void {
+			found = null;
+			again = false;
+			open = true;
+			if (!win.appHere) look();
+		}
+		function look(): void {
+			const n = ++asked, at = win.curUrl;
+			if (win.curView) win.curView.runJavaScript(win.pageSays, WebEngineScript.ApplicationWorld, r => { if (n === asked) Native.webAppLook(at, r ?? {}, n); });
+		}
+		function install(): void {
+			if (!found) return;
+			const name = appName.text.trim() || found.name;
+			const id = Native.installWebApp(Object.assign({}, found, { name: name }));
+			open = false;
+			if (!id) { win.say("Couldn't install it: the Start menu's folder can't be written to", "", null); return; }
+			win.openApp(id, null);
+		}
+		onOpenChanged: if (!open) asked++
+		Connections {
+			target: Native
+			function onWebAppLooked(id, app) { if (id === appPop.asked && appPop.open) { appPop.found = app; appName.text = app.name; appName.forceActiveFocus(); appName.selectAll(); } }
+		}
+		Connections { target: win; function onCurUrlChanged() { appPop.open = false; } }
+		readonly property bool have: win.appHere !== null && !again
+		FText { text: appPop.have ? win.appHere.name + " is installed" : "Install as an app"; kind: "title"; width: parent.width }
+		Row {
+			visible: !appPop.have
+			width: parent.width
+			spacing: 14
+			Rectangle {
+				width: 56; height: 56; radius: 14
+				color: appPop.found ? "transparent" : Fl.raised
+				Image { anchors.fill: parent; source: appPop.found ? appPop.found.icon : ""; sourceSize: Qt.size(128, 128); fillMode: Image.PreserveAspectFit }
+			}
+			Column {
+				width: parent.width - 70
+				spacing: 6
+				Rectangle {
+					width: parent.width; height: 34; radius: 9
+					color: Fl.panel2
+					border.width: 1
+					border.color: appName.activeFocus ? Qt.alpha(Fl.accent, 0.6) : Fl.line
+					TextInput {
+						id: appName
+						anchors { fill: parent; leftMargin: 12; rightMargin: 12 }
+						verticalAlignment: TextInput.AlignVCenter
+						color: Fl.text; font.pixelSize: 14; clip: true; selectByMouse: true
+						maximumLength: 60
+						enabled: appPop.found !== null
+						onAccepted: appPop.install()
+						Text { visible: !appName.text; anchors.verticalCenter: parent.verticalCenter; text: appPop.found ? "Name" : "Looking at the site…"; color: Fl.muted; font.pixelSize: 14 }
+					}
+				}
+				FText { width: parent.width; kind: "small"; wrapMode: Text.NoWrap; elide: Text.ElideRight; text: "Opens " + (appPop.found ? appPop.found.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "") : Fl.host(win.curUrl)) }
+			}
+		}
+		FText {
+			width: parent.width; kind: "small"
+			text: appPop.have ? "It has its own window, and an icon in the Start menu." : "It gets its own window and an icon in the Start menu. You're signed in there as you are in Flare."
+		}
+		Row {
+			anchors.right: parent.right
+			spacing: 8
+			Pill { text: appPop.have ? "Install this page too" : "Cancel"; onClicked: { if (!appPop.have) { appPop.open = false; return; } appPop.again = true; appPop.look(); } }
+			Pill {
+				text: appPop.have ? "Open it" : "Install"; primary: true
+				opacity: appPop.have || appPop.found ? 1 : 0.5
+				onClicked: { if (!appPop.have) { appPop.install(); return; } appPop.open = false; win.openApp(win.appHere.id, null); }
+			}
 		}
 	}
 
