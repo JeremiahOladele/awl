@@ -8,7 +8,8 @@
 
 "package": installed with pacman (the awl package, /usr/share/awl): updating rebuilds the package
 from GitHub (makepkg -si, in awl's terminal, where you give your password).
-"copy": your own git checkout (~/.config/quickshell/awl): updating pulls the new commits into it.
+"copy": your own git checkout (~/.config/quickshell/awl): updating pulls the new commits into it; put
+there as dotfiles by install.sh, that does it, and builds and adds what the new version needs too.
 Only "check" goes online, and only when asked.
 
 For tests: AWL_UPDATE_API (instead of https://api.github.com), AWL_UPDATE_DIR (instead of where this
@@ -17,6 +18,7 @@ file is), AWL_UPDATE_VERSION (instead of asking pacman).
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import urllib.error
@@ -54,7 +56,15 @@ def get(url):
         return json.load(r)
 
 
+def dotfiles(folder):
+    """Whether install.sh put this copy here (it keeps a list of what it did)."""
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.isfile(os.path.join(data, "awl-dotfiles", "kind")) and os.path.isfile(os.path.join(folder, "install.sh"))
+
+
 def command(s):
+    if s["how"] == "copy" and dotfiles(s["dir"]):
+        return "bash " + shlex.quote(os.path.join(s["dir"], "install.sh")) + " update"
     if s["how"] == "copy":
         return f"git -C '{s['dir']}' pull --ff-only"
     raw = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/packaging/arch"

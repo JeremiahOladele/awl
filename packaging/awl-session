@@ -1,8 +1,16 @@
 #!/bin/sh
 # The "awl" login: Hyprland with awl's config. Yours (~/.config/awl/hyprland.lua) if you made one;
-# otherwise the installed one, which is updated with awl.
-config="${XDG_CONFIG_HOME:-$HOME/.config}/awl/hyprland.lua"
-[ -f "$config" ] || config=/usr/share/awl/hypr/hyprland.lua
+# otherwise the one that comes with awl, which is updated with it.
+# awl is the package (/usr/share/awl) or, installed as dotfiles (install.sh), ~/.config/quickshell/awl.
+conf="${XDG_CONFIG_HOME:-$HOME/.config}"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
 export AWL_DIR=/usr/share/awl
-[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/awl/shell.qml" ] && export AWL_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/awl"
+[ -f "$conf/quickshell/awl/shell.qml" ] && export AWL_DIR="$conf/quickshell/awl"
+config="$conf/awl/hyprland.lua"
+[ -f "$config" ] || config=/usr/share/awl/hypr/hyprland.lua
+[ -f "$config" ] || config="$AWL_DIR/hypr/hyprland.lua"
+# someone's own shell.qml in ~/.config/quickshell hides awl from "qs -c awl": it's found here instead
+if [ -f "$conf/quickshell/shell.qml" ] && [ -e "$data/awl-dotfiles/xdg/quickshell/awl" ]; then
+	export XDG_CONFIG_DIRS="$data/awl-dotfiles/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}"
+fi
 exec /usr/bin/start-hyprland -- -c "$config"
