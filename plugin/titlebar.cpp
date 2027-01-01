@@ -208,13 +208,13 @@ class CBar : public IHyprWindowDecoration {
     static void act(const PHLWINDOW& w, const std::string& what) { tell(std::format("awl_bar('{}', '{}')", what, addressOf(w))); }
 
     bool        press(const PHLWINDOW& w, const Vector2D& at) {
-        Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_CLICK);
         m_pressedAt = std::chrono::steady_clock::now();
         m_pressed   = buttonAt(at);
         if (m_pressed != NOTHING) {
             damageEntire();
-            return true;
+            return true; // the button alone: minimizing a window doesn't bring it to the front first
         }
+        Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_CLICK);
         const bool twice = m_pressedAt - m_lastPress < std::chrono::milliseconds(400);
         m_lastPress      = twice ? std::chrono::steady_clock::time_point{} : m_pressedAt;
         if (twice) {

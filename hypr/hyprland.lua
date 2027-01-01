@@ -506,6 +506,34 @@ local before     = {} -- the mode a window had before focus mode
 local freePlaces = {} -- where a free window was
 local barOf      = {} -- address -> height of the title bar awl gives it, which is on top of its size
 local putBack    = {} -- address -> true for a moment after a click gave it the full screen back
+-- Reading this config again starts it from nothing, so which mode each window is in is handed over:
+-- an app waiting behind another would stay small from then on. ("split" isn't: its places go with it.)
+do
+    local kept = (os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/awl-modes-kept"
+    local file = io.open(kept, "r")
+    if file then
+        for line in file:lines() do
+            local address, mode, was, x, y, w, h = line:match("^(0x%x+) (%a+) (%S+) (%S+) (%S+) (%S+) (%S+)$")
+            if address then
+                modes[address] = mode
+                if was ~= "-" then before[address] = was end
+                if tonumber(w) then freePlaces[address] = { x = tonumber(x), y = tonumber(y), w = tonumber(w), h = tonumber(h) } end
+            end
+        end
+        file:close()
+        os.remove(kept)
+    end
+    hl.on("config.unload", function ()
+        local out = io.open(kept, "w")
+        if not out then return end
+        for address, mode in pairs(modes) do
+            local p = freePlaces[address] or {}
+            if mode == "split" then mode = "free" end
+            out:write(table.concat({ address, mode, before[address] or "-", tostring(p.x or "-"), tostring(p.y or "-"), tostring(p.w or "-"), tostring(p.h or "-") }, " "), "\n")
+        end
+        out:close()
+    end)
+end
 local function size2(v) if type(v) == "table" then return v.x or v[1], v.y or v[2] end end
 local function placeOf(window)
     local x, y = size2(window.at)
@@ -556,6 +584,8 @@ local function setFree(window)
         hl.dispatch(hl.dsp.window.fullscreen({ mode = window.fullscreen == 1 and "maximized" or "fullscreen", action = "toggle", window = selector }))
     end
     float(now(window))
+    -- above the apps waiting behind it, which lie in the same place: a click on its title bar was theirs
+    hl.dispatch(hl.dsp.window.alter_zorder({ mode = "top", window = selector }))
     tellShell()
 end
 local function setFocused(window)
@@ -883,13 +913,33 @@ local function minimize(window)
     if isMinimized(window) then return end
     hl.dispatch(hl.dsp.window.move({ workspace = "special:minimized-" .. window.address, follow = false, window = "address:" .. window.address }))
 end
+-- Minimized by its button: the app used before it comes to the front. Left to itself, Hyprland takes
+-- whichever window is under the cursor, so the full screen game you went back to gave way to another app.
+local function minimizeFront(window)
+    local active, here = hl.get_active_window(), window.workspace and window.workspace.id
+    minimize(window)
+    if not active or active.address ~= window.address then return end
+    hl.timer(function ()
+        local nextOne
+        for _, w in ipairs(hl.get_windows()) do
+            if w.mapped and w.address ~= window.address and w.workspace and w.workspace.id == here and awl_known(w)
+                and (not nextOne or w.focus_history_id < nextOne.focus_history_id) then nextOne = w end
+        end
+        if not nextOne then return end
+        local old = hl.get_config("cursor.no_warps")
+        hl.config({ cursor = { no_warps = true } })
+        hl.dispatch(hl.dsp.focus({ window = "address:" .. nextOne.address }))
+        hl.config({ cursor = { no_warps = old } })
+        awl_settle(nextOne.address)
+    end, { timeout = 20, type = "oneshot" })
+end
 -- The minimize button of any app. Needs the plugin loaded by scripts/hypr-plugin.sh.
 hl.on("window.minimize", function (window, wanted)
     if not window or not wanted then return end
     local selector = "address:" .. window.address
     hl.timer(function () -- once Hyprland is done with the request itself
         local now = hl.get_window(selector)
-        if now then minimize(now) end
+        if now then minimizeFront(now) end
     end, { timeout = 1, type = "oneshot" })
 end)
 
@@ -1202,7 +1252,7 @@ function awl_bar(what, address)
     local window = hl.get_window("address:" .. address)
     if not window then return end
     if what == "close" then hl.dispatch(hl.dsp.window.close({ window = "address:" .. address }))
-    elseif what == "minimize" then minimize(window)
+    elseif what == "minimize" then minimizeFront(window)
     elseif what == "split" then pickSplitFor(window)
     elseif modes[address] == "focus" then setFull(window) -- out of focus mode: these have no other button for it
     else awl_maximize(address) end
@@ -1251,8 +1301,14 @@ local function besideFiles(window)
     hl.dispatch(hl.dsp.focus({ window = "address:" .. window.address }))
     return true
 end
+local justOpened = {} -- address -> true, for a moment
 hl.on("window.open", function (window)
     if not window then return end
+    if window.floating == false then
+        local address = window.address
+        justOpened[address] = true
+        hl.timer(function () justOpened[address] = nil end, { timeout = 1500, type = "oneshot" })
+    end
     if window.class == "awl-terminal" then soloTerminal(window) end
     -- awl's own fixed windows take the screen in focus mode even over a full screen app
     if lockedInBorder(window) and window.floating then
@@ -1300,6 +1356,16 @@ end)
 
 -- Follows full screen that the app or you switch (a video's full screen button, F11, Super+Shift+F).
 -- Going to another window may end it, so it is put back when you return.
+-- An app that just opened has taken the screen too, or is about to. Until it has, the mouse can touch
+-- the one behind and give it the keys: that one didn't leave full screen by itself. (Godot, as the game
+-- it runs opens: it was taken for a window you had made free, and stayed on top of the game.)
+local function anotherTook(window)
+    for _, w in ipairs(hl.get_windows()) do
+        if w.address ~= window.address and w.mapped and w.workspace and window.workspace and w.workspace.name == window.workspace.name
+            and (w.fullscreen ~= 0 or justOpened[w.address]) then return true end
+    end
+    return false
+end
 hl.on("window.fullscreen", function (window)
     if not window then return end
     local address = window.address
@@ -1312,6 +1378,8 @@ hl.on("window.fullscreen", function (window)
             if modes[address] == "split" then before["split:" .. address] = before[address] end
             if modes[address] ~= "full" then before[address] = modes[address] end
             modes[address] = "full"
+        elseif active.fullscreen == 0 and modes[address] == "full" and anotherTook(active) then
+            return -- still "full": it gets the screen back when you go to it
         elseif active.fullscreen == 0 and modes[address] == "full" and taken then
             setFull(active) -- and it is in front again already (a game Godot runs, closing at once)
         elseif active.fullscreen == 0 and modes[address] == "full" then
@@ -1344,12 +1412,45 @@ local function giveBack(clicked)
     if clicked then
         local pos, place, bar = hl.get_cursor_pos(), placeOf(window), barOf[window.address] or 0
         if not pos or not place or pos.x < place.x or pos.x >= place.x + place.w or pos.y < place.y - bar or pos.y >= place.y + place.h then return end
+        if pos.y < place.y and pos.x > place.x + place.w - 90 then return end -- the buttons of its title bar do their own
         local address = window.address
         putBack[address] = true -- the click may be on its maximize button, which would undo this
         hl.timer(function () putBack[address] = nil end, { timeout = 700, type = "oneshot" })
     end
     if mode == "full" then setFull(window)
     else hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "set", window = selector })) end
+end
+-- An app's own window, not one of its menus, tooltips or dialogs: those have no mode
+function awl_known(window) return modes[window.address] ~= nil or lockedInBorder(window) end
+-- Just brought to the front by awl: in the mode it has
+function awl_settle(address)
+    hl.timer(function ()
+        local active = hl.get_active_window()
+        if active and active.address == address then giveBack(false) end
+    end, { timeout = 60, type = "oneshot" })
+end
+-- An app in full screen that gave it up to another steps behind it. Hyprland can still have it drawn
+-- above ("allowed over full screen": whatever raises a window does that), small and in the way, and then
+-- the cursor gives it the keys as well. So as long as another app has the full screen, it is put back
+-- behind, and that app has the keys again. Windows you made free yourself do stay above.
+local inWay = 0
+local function keepBehind(windows, front, active)
+    local behind = false
+    for _, w in ipairs(windows) do
+        if w.address ~= front.address and modes[w.address] == "full" and w.fullscreen == 0 and w.mapped
+            and w.workspace and w.workspace.name == front.workspace.name then
+            if w.address == active.address then behind = true end
+            if w.allowed_over_fullscreen then hl.dispatch(hl.dsp.window.alter_zorder({ mode = "bottom", window = "address:" .. w.address })) end
+        end
+    end
+    inWay = behind and inWay + 1 or 0 -- not at once: switching to it is about to give it the full screen
+    if inWay >= 3 then
+        inWay = 0
+        local old = hl.get_config("cursor.no_warps")
+        hl.config({ cursor = { no_warps = true } })
+        hl.dispatch(hl.dsp.focus({ window = "address:" .. front.address }))
+        hl.config({ cursor = { no_warps = old } })
+    end
 end
 hl.bind("mouse:272", function ()
     hl.timer(function () giveBack(true) end, { timeout = 30, type = "oneshot" })
@@ -1376,8 +1477,13 @@ do
         -- mode keeps a window above free ones, and focus mode has the border round it
         local full = false
         if workspace ~= nil and workspace.has_fullscreen == true then
-            for _, w in ipairs(hl.get_windows()) do
-                if w.fullscreen == 2 and w.mapped and w.workspace and w.workspace.name == workspace.name then full = true; break end
+            local windows = hl.get_windows()
+            for _, w in ipairs(windows) do
+                if w.fullscreen == 2 and w.mapped and w.workspace and w.workspace.name == workspace.name then
+                    full = true
+                    keepBehind(windows, w, active)
+                    break
+                end
             end
         end
         ticks = ticks + 1
