@@ -89,10 +89,7 @@ hl.on("hyprland.start", function ()
     -- this hands it over, so the wallet opens without asking and apps find it (org.freedesktop.secrets).
     hl.exec_cmd("/usr/lib/pam_kwallet_init")
     hl.exec_cmd(awl("scripts/keep-shell.sh")) -- the awl shell (qs -c awl), started again if it crashes
-    hl.exec_cmd(awl("scripts/hypr-plugin.sh")) -- makes minimize buttons work
-    -- hyprbars (installed with hyprpm): title bars for apps that don't draw their own. Loaded after
-    -- the config was read, so it is read again to set the bars up (see "Title bars" below).
-    hl.exec_cmd("hyprpm reload -n && hyprctl reload")
+    hl.exec_cmd(awl("scripts/hypr-plugin.sh")) -- makes minimize buttons work, and gives apps without a title bar one
     -- Downloads, Documents, Pictures... made on the first login (nothing else does in Hyprland). Then
     -- Files Plus, which reads them: keeps its list and prominence up to date
     hl.exec_cmd("xdg-user-dirs-update; python3 " .. awl("scripts/files.py") .. " watch")
@@ -489,7 +486,8 @@ end
 --  * built-in: apps that come with awl (Files Plus, Flare, Notes). Their own look without glass
 --    and without a title bar (AppWindow.qml, flare/Fl.qml), drawing their own edge and corners; they
 --    open, resize, minimize and go full screen like any app.
---  * every other app (Discord, Steam...): as it comes, with its own title bar.
+--  * every other app (Discord, Steam...): as it comes, with its own title bar. Apps that draw none
+--    (Godot, Minecraft, KDE apps) get awl's (plugin/titlebar.cpp; see "Title bars" below).
 -- Every app but a native one opens in real full screen, even over another app in full screen: that
 -- one steps back, keeping its mode, and has the full screen again when you switch back to it (it
 -- doesn't shrink to a free window). Its own maximize button (or the one awl's
@@ -506,6 +504,8 @@ local modes      = {} -- address -> "full", "free", "focus" or "split"
 local gaps       = { inner = 5, outer = 20 } -- as awl_scale sets them, for split screen
 local before     = {} -- the mode a window had before focus mode
 local freePlaces = {} -- where a free window was
+local barOf      = {} -- address -> height of the title bar awl gives it, which is on top of its size
+local putBack    = {} -- address -> true for a moment after a click gave it the full screen back
 local function size2(v) if type(v) == "table" then return v.x or v[1], v.y or v[2] end end
 local function placeOf(window)
     local x, y = size2(window.at)
@@ -586,7 +586,8 @@ end
 function awl_maximize(address)
     local window = hl.get_window("address:" .. address)
     if not window or lockedInBorder(window) or modes[address] == "focus" then return end
-    if modes[address] == "full" or window.fullscreen == 2 then setFree(window) else setFull(window) end
+    if putBack[address] then return end -- the same click just did
+    if window.fullscreen == 2 then setFree(window) else setFull(window) end
 end
 -- awl's own apps call this with their process id
 function awl_maximize_pid(pid)
@@ -891,41 +892,6 @@ hl.on("window.minimize", function (window, wanted)
         if now then minimize(now) end
     end, { timeout = 1, type = "oneshot" })
 end)
--- Title bars (the hyprbars plugin, installed with hyprpm, loaded at start) for apps that draw none
--- of their own: X11 apps like Minecraft, and KDE apps, which leave it to the desktop. The usual
--- look: the app's name, then minimize, maximize and close on the right, which do what awl's own do.
--- Apps that draw their own (Discord, Claude, Flare, awl's apps, GTK apps, Steam) get none.
--- hyprctl eval 'awl_bar("close")', for the buttons
-function awl_bar(what)
-    local window = hl.get_active_window()
-    if not window then return end
-    if what == "close" then hl.dispatch(hl.dsp.window.close())
-    elseif what == "maximize" then awl_maximize(window.address)
-    elseif what == "minimize" then minimize(window) end
-end
-if hl.plugin.hyprbars then -- only once it is loaded (it isn't yet when the config is first read)
-    hl.config({ plugin = { hyprbars = {
-        bar_height = 30,
-        bar_color = "rgba(1c1a28ff)",
-        ["col.text"] = "rgba(e8e6f0ff)",
-        bar_text_size = 11,
-        bar_text_font = "Noto Sans",
-        bar_padding = 12,
-        bar_button_padding = 9,
-        bar_buttons_alignment = "right",
-        bar_part_of_window = true,
-        bar_precedence_over_border = true,
-        on_double_click = [[hyprctl eval 'awl_bar("maximize")']],
-    } } })
-    -- the first one added is the rightmost
-    hl.plugin.hyprbars.add_button({ bg_color = "rgba(e0566bff)", fg_color = "rgba(ffffffff)", size = 15, icon = "✕", action = [[hyprctl eval 'awl_bar("close")']] })
-    hl.plugin.hyprbars.add_button({ bg_color = "rgba(3a3748ff)", fg_color = "rgba(e8e6f0ff)", size = 15, icon = "□", action = [[hyprctl eval 'awl_bar("maximize")']] })
-    hl.plugin.hyprbars.add_button({ bg_color = "rgba(3a3748ff)", fg_color = "rgba(e8e6f0ff)", size = 15, icon = "–", action = [[hyprctl eval 'awl_bar("minimize")']] })
-    -- Wayland apps draw their own (or are awl's), except KDE's; of X11 apps, Steam draws its own
-    hl.window_rule({ name = "awl-bar-wayland", match = { xwayland = false }, ["hyprbars:no_bar"] = true })
-    hl.window_rule({ name = "awl-bar-kde", match = { class = "^(org\\.kde\\..+)$" }, ["hyprbars:no_bar"] = false })
-    hl.window_rule({ name = "awl-bar-steam", match = { class = "^(steam)$" }, ["hyprbars:no_bar"] = true })
-end
 
 -- Show the desktop: minimizes everything on this workspace. Again: brings it all back.
 local cleared = {}
@@ -1034,8 +1000,9 @@ local function putAt(window, place)
         hl.dispatch(hl.dsp.window.fullscreen({ mode = window.fullscreen == 1 and "maximized" or "fullscreen", action = "toggle", window = selector }))
     end
     if not now(window).floating then hl.dispatch(hl.dsp.window.float({ action = "on", window = selector })) end
-    hl.dispatch(hl.dsp.window.resize({ x = place.w, y = place.h, window = selector }))
-    hl.dispatch(hl.dsp.window.move({ x = place.x, y = place.y, window = selector }))
+    local bar = barOf[window.address] or 0
+    hl.dispatch(hl.dsp.window.resize({ x = place.w, y = place.h - bar, window = selector }))
+    hl.dispatch(hl.dsp.window.move({ x = place.x, y = place.y + bar, window = selector }))
 end
 -- back to what it was before it joined
 local function unsplit(window)
@@ -1227,6 +1194,20 @@ hl.on("window.active", function (window, reason)
 end)
 tellSplit()
 
+-- Title bars for apps that draw none of their own, from awl's plugin (plugin/titlebar.cpp, loaded by
+-- scripts/hypr-plugin.sh). The plugin draws them and says which window has one; the buttons come here
+-- and do what the ones of awl's own apps do.
+function awl_has_bar(address, height) barOf[address] = height > 0 and height or nil end
+function awl_bar(what, address)
+    local window = hl.get_window("address:" .. address)
+    if not window then return end
+    if what == "close" then hl.dispatch(hl.dsp.window.close({ window = "address:" .. address }))
+    elseif what == "minimize" then minimize(window)
+    elseif what == "split" then pickSplitFor(window)
+    elseif modes[address] == "focus" then setFull(window) -- out of focus mode: these have no other button for it
+    else awl_maximize(address) end
+end
+
 -- Only one terminal is out at a time: opening or switching to one minimizes the others.
 local function soloTerminal(window)
     for _, other in ipairs(hl.get_windows()) do
@@ -1322,6 +1303,8 @@ end)
 hl.on("window.fullscreen", function (window)
     if not window then return end
     local address = window.address
+    local front = hl.get_active_window()
+    local taken = front and front.address ~= address -- another window took it
     hl.timer(function () -- by now, focus has moved if that is what ended it
         local active = hl.get_active_window()
         if not active or active.address ~= address then return end
@@ -1329,6 +1312,8 @@ hl.on("window.fullscreen", function (window)
             if modes[address] == "split" then before["split:" .. address] = before[address] end
             if modes[address] ~= "full" then before[address] = modes[address] end
             modes[address] = "full"
+        elseif active.fullscreen == 0 and modes[address] == "full" and taken then
+            setFull(active) -- and it is in front again already (a game Godot runs, closing at once)
         elseif active.fullscreen == 0 and modes[address] == "full" then
             -- left full screen on its own: back to what it was before
             local back = before[address] or (lockedInBorder(active) and "focus" or "free")
@@ -1348,8 +1333,31 @@ hl.on("window.active", function (window, reason)
         hl.dispatch(hl.dsp.window.fullscreen({ mode = "fullscreen", action = "set", window = "address:" .. window.address }))
     end
 end)
+-- A window the mouse came over already has the keys, so clicking it isn't "switching" to it: one that
+-- another window had taken the full screen (or focus mode's place) from stayed small, whatever you
+-- clicked. (Godot, behind the game it runs.) So a click gives it back too, and so does the other one closing.
+local function giveBack(clicked)
+    local window = hl.get_active_window()
+    if not window or isMinimized(window) or window.fullscreen ~= 0 then return end
+    local mode, selector = modes[window.address], "address:" .. window.address
+    if mode ~= "full" and not (mode == "focus" and not window.floating) then return end
+    if clicked then
+        local pos, place, bar = hl.get_cursor_pos(), placeOf(window), barOf[window.address] or 0
+        if not pos or not place or pos.x < place.x or pos.x >= place.x + place.w or pos.y < place.y - bar or pos.y >= place.y + place.h then return end
+        local address = window.address
+        putBack[address] = true -- the click may be on its maximize button, which would undo this
+        hl.timer(function () putBack[address] = nil end, { timeout = 700, type = "oneshot" })
+    end
+    if mode == "full" then setFull(window)
+    else hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "set", window = selector })) end
+end
+hl.bind("mouse:272", function ()
+    hl.timer(function () giveBack(true) end, { timeout = 30, type = "oneshot" })
+end, { non_consuming = true, transparent = true })
 hl.on("window.destroy", function (window)
-    if window then modes[window.address] = nil; before[window.address] = nil; freePlaces[window.address] = nil end
+    if not window then return end
+    modes[window.address] = nil; before[window.address] = nil; freePlaces[window.address] = nil; barOf[window.address] = nil
+    hl.timer(function () giveBack(false) end, { timeout = 120, type = "oneshot" })
 end)
 
 -- Over a full screen window, the cursor resting against a screen edge brings that edge of awl's

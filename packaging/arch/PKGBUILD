@@ -19,8 +19,10 @@ depends=(
 	# Clipper, Audio Labs and the clean mic, Files Plus' smart search, Lex and dictation
 	'gpu-screen-recorder' 'swh-plugins' 'noise-suppression-for-voice' 'python-scipy'
 	'python-onnxruntime-cpu' 'python-pyqt6' 'python-vosk' 'whisper-cpp'
+	# title bars and minimize buttons: built on the computer itself, for its own Hyprland (scripts/hypr-plugin.sh)
+	'gcc' 'pkgconf'
 )
-makedepends=('git' 'gcc' 'pkgconf')
+makedepends=('git')
 optdepends=(
 	'greetd: awl'"'"'s own login screen (then run /usr/share/awl/greeter/install.sh)'
 	'fprintd: fingerprint unlock and sign-in'
