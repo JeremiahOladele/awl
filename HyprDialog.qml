@@ -13,7 +13,10 @@ import QtQuick
 // script goes, and this follows within a second (AWL_DIALOG_PARENT).
 ShellRoot {
 	id: shell
-	Component.onCompleted: Quickshell.watchFiles = false
+	Component.onCompleted: {
+		Quickshell.watchFiles = false;
+		Qt.callLater(() => window.visible = true); // by now awl's size is read: a window keeps the size it opens with
+	}
 	readonly property var req: {
 		try {
 			return JSON.parse(Quickshell.env("AWL_DIALOG") || "{}");
@@ -68,19 +71,21 @@ ShellRoot {
 		id: window
 		title: shell.req.title || "Hyprland"
 		color: "transparent"
-		implicitWidth: 480
-		implicitHeight: card.implicitHeight + 40
+		visible: false
+		// as big as what is in it is drawn: AwlWindow draws at awl's size (Theme.scale)
+		readonly property int wide: 480
+		implicitWidth: Math.ceil(wide * Theme.scale)
+		implicitHeight: Math.ceil((card.implicitHeight + 40) * Theme.scale)
 		onClosed: Qt.quit()
 		AwlWindow {
-			id: frame
-			anchors.fill: parent
+			id: frame // fills the window by itself (Scaled)
 			title: ""
 			onDone: Qt.quit()
 			Column {
 				id: card
 				x: 28
 				y: 8
-				width: parent.width - 56
+				width: window.wide - 56
 				spacing: 16
 				Row {
 					spacing: 14
@@ -91,9 +96,16 @@ ShellRoot {
 						color: Qt.alpha(shell.frozen ? Theme.warning : Theme.slider, 0.22)
 						Icon {
 							anchors.centerIn: parent
-							name: shell.frozen ? "alert" : "lock"
+							visible: !shell.frozen
+							name: "lock"
 							size: 22
-							color: shell.frozen ? Theme.warning : Theme.text
+						}
+						Text { // not the "alert" icon: that is the small mark in the corner of another icon
+							anchors.centerIn: parent
+							visible: shell.frozen
+							text: "!"
+							color: Theme.warning
+							font { pixelSize: 26; weight: Font.Bold }
 						}
 					}
 					Text {
