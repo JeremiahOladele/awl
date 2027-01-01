@@ -7,7 +7,7 @@ You need about 35 GB of free space and 8 GB of RAM or more.
 **1. Get the two downloads**
 
 - VirtualBox: open [virtualbox.org/wiki/Downloads](https://www.virtualbox.org/wiki/Downloads), click **Windows hosts**, and install it with the usual choices.
-- awl: download `awl-2026.12.30-x86_64.iso` from [the release page](https://github.com/JeremiahOladele/awl/releases/tag/v0.1.0-beta.2) (2 GB, under **Assets**). Don't open or unzip it.
+- awl: download `awl-2027.01.01-x86_64.iso` from [the release page](https://github.com/JeremiahOladele/awl/releases/tag/v0.1.0-beta.3) (2 GB, under **Assets**). Don't open or unzip it.
 
 **2. Make the virtual machine**
 
