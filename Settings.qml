@@ -137,6 +137,7 @@ Singleton {
 	readonly property alias cleanMic: adapter.cleanMic
 	readonly property alias cleanMicEcho: adapter.cleanMicEcho // the computer's own sound taken out of it
 	readonly property alias cleanMicEverywhere: adapter.cleanMicEverywhere
+	readonly property alias updateCheck: adapter.updateCheck // a newer awl, looked for at login (Updates.qml)
 	readonly property alias callEcho: adapter.callEcho // your own voice coming back on a call, taken out (voice/call-echo.py)
 
 	function set(name: string, value: var): void {
@@ -249,6 +250,7 @@ Singleton {
 			property bool cleanMicEcho: true
 			property bool cleanMicEverywhere: false
 			property bool callEcho: false
+			property bool updateCheck: true
 			property bool wallMoving: true
 			property bool clipHistory: true
 			property bool glassBlur: true

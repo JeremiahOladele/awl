@@ -26,9 +26,21 @@ Flickable {
 		y: 8
 		width: column.width
 	}
-	onFlashChanged: if (flash) Qt.callLater(() => {
-		const card = Array.from(column.children).find(c => c.title === root.flash);
-		if (card) glide.to = Math.max(0, Math.min(contentHeight - height, card.y - 8)), glide.restart();
-	})
+	// The cards fill in a moment after the page opens, which moves the ones below: the card is followed
+	// until they have, or until you scroll yourself
+	property var aim: null
+	onFlashChanged: if (flash) { aim = Array.from(column.children).find(c => c.title === flash) ?? null; settled.restart(); Qt.callLater(follow); }
+	onContentHeightChanged: if (aim) Qt.callLater(follow)
+	onHeightChanged: if (aim) Qt.callLater(follow)
+	onMovementStarted: { aim = null; glide.stop(); }
+	Timer { id: settled; interval: 6000; onTriggered: root.aim = null }
+	function follow(): void {
+		if (!aim) return;
+		const to = Math.max(0, Math.min(contentHeight - height, aim.y - 8));
+		if (glide.running ? glide.to === to : contentY === to) return;
+		glide.stop();
+		glide.to = to;
+		glide.start();
+	}
 	NumberAnimation { id: glide; target: root; property: "contentY"; duration: Theme.ms(300); easing.type: Easing.OutCubic }
 }

@@ -343,14 +343,14 @@ SettingsPage {
 		}
 	}
 
-	// awl's own updates (scripts/update.py): from GitHub, only when asked
+	// awl's own updates (scripts/update.py): from GitHub, when asked and once at login (Updates.qml)
 	readonly property string updatePy: Quickshell.shellPath("scripts/update.py")
 	property var up: null      // how awl is installed: {how, version, dir, changed}
 	property var upNews: null  // what GitHub has that this doesn't: {behind, changes, command} or {error}
 	Process {
 		id: upStatus
 		command: ["python3", page.updatePy, "status"]
-		stdout: StdioCollector { onStreamFinished: { try { page.up = JSON.parse(text); } catch (e) {} } }
+		stdout: StdioCollector { onStreamFinished: { try { page.up = JSON.parse(text); } catch (e) { return; } if (!page.upNews && !upCheck.running) page.upNews = page.up.news ?? null; } }
 	}
 	Process {
 		id: upCheck
@@ -365,7 +365,7 @@ SettingsPage {
 			: page.up.how === "package" ? `awl ${page.up.version.replace(/-\d+$/, "")}`
 			: page.up.how === "copy" ? `Your own copy of awl (${page.up.dir.replace(/^\/home\/[^/]+/, "~")}), at ${page.up.version}`
 			: "This copy of awl can't update itself"
-		help: "New versions of awl come from its page on GitHub. Checking asks GitHub what's new (it needs the internet); nothing is checked or downloaded unless you press the button. Updating opens awl's terminal: installed awl is built again from GitHub and installed (you give your password there), and your own copy gets the new changes with git."
+		help: "New versions of awl come from its page on GitHub. Checking asks GitHub what's new (it needs the internet). awl does that by itself once each time you log in, and tells you only when there is something; turn that off here to check only with the button. Nothing is downloaded or installed until you press Update. Updating opens awl's terminal: installed awl is built again from GitHub and installed (you give your password there), and your own copy gets the new changes with git."
 		side: PillButton {
 			visible: page.up !== null && page.up.how !== "other"
 			height: 34
@@ -377,8 +377,14 @@ SettingsPage {
 		Column {
 			width: parent.width
 			spacing: 10
-			visible: page.upNews !== null
+			visible: page.up !== null && page.up.how !== "other"
+			Row {
+				spacing: 10
+				Toggle { on: Settings.updateCheck; onToggled: on => Settings.set("updateCheck", on) }
+				Text { anchors.verticalCenter: parent.verticalCenter; text: "Look for updates when I log in"; color: Theme.textDim; font.pixelSize: 13 }
+			}
 			Text {
+				visible: page.upNews !== null
 				width: parent.width
 				wrapMode: Text.Wrap
 				text: !page.upNews ? "" : page.upNews.error ? page.upNews.error

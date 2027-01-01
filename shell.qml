@@ -171,6 +171,7 @@ ShellRoot {
 		Drives.start(); // drives plugged in: opened, with a notice
 		NightLight.start(); // the screen warmer, if it was left on
 		Vaults.start(); // vaults lock with the screen, and when their key drive is pulled out
+		Updates.start(); // a newer awl, looked for once per login, with a notice
 		Duck.start(); // sounds that overlap: the others lowered (Settings › Sound)
 		fitHyprland();
 	}

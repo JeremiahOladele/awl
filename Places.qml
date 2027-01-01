@@ -89,7 +89,7 @@ Singleton {
 		{ page: "apps", title: "Office documents", words: "default word excel powerpoint libreoffice docx office open with" },
 		{ page: "about", title: "This PC", words: "about computer name rename hostname model" },
 		{ page: "about", title: "Inside", words: "cpu processor memory ram gpu graphics specs" },
-		{ page: "about", title: "awl updates", words: "update updates upgrade new version check for updates latest awl github" },
+		{ page: "about", title: "awl updates", words: "update updates upgrade new version check for updates latest awl github automatic startup login notification" },
 		{ page: "about", title: "Tutorial mode", words: "tutorial tour guide help how to basics learn first start beginner walkthrough" },
 		{ page: "about", title: "Firmware", words: "firmware bios uefi fwupd lvfs update updates device version" },
 		{ page: "about", title: "Software", words: "system os version kernel hyprland quickshell uptime" },
