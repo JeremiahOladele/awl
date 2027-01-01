@@ -8,6 +8,11 @@ auth        requisite   pam_nologin.so
 # or type. With no finger added, the password is asked for straight away. A finger can't open your
 # KDE Wallet, which needs the password: apps that keep secrets there ask for it once after.
 -auth       sufficient  pam_fprintd.so          timeout=5
+# Each round that ends with no finger stops at the password question. system-auth would count that as a
+# wrong password, and lock the account (pam_faillock) after three rounds with nobody there. So the
+# password is asked for here first: no answer ends it uncounted, and an answer, right or wrong, goes on
+# to system-auth, which checks it and counts a wrong one as always.
+auth        [default=ignore authtok_err=die conv_err=die abort=die] pam_unix.so nodelay nullok
 auth        include     system-local-login
 -auth       optional    pam_gnome_keyring.so
 -auth       optional    pam_kwallet5.so

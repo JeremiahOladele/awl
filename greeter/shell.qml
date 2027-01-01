@@ -134,6 +134,7 @@ ShellRoot {
 	property bool wrong: false
 	property bool busy: false // a password was typed, and is being checked
 	property string typed: "" // typed while a round listened for a finger: handed over when it asks
+	property string lockedOut: "" // what to say when too many wrong passwords locked the account for a while
 	property int tries: 0 // wrong passwords: each one shakes the card
 	property bool asked: false // PAM is waiting for the password
 	property bool fingerHere: false // the reader is listening for this person's finger
@@ -181,6 +182,7 @@ ShellRoot {
 			return;
 		}
 		typed = password;
+		lockedOut = "";
 		busy = true;
 		wrong = false;
 		message = "";
@@ -244,15 +246,26 @@ ShellRoot {
 				}
 				return;
 			}
+			// pam_faillock: "The account is locked due to 3 failed logins." "(10 minutes left to unlock)"
+			if (/account is locked/i.test(text)) {
+				root.lockedOut = "Too many wrong passwords. Try again in a few minutes.";
+				return;
+			}
+			const left = text.match(/(\d+) minutes? left to unlock/i);
+			if (left) {
+				const n = Math.max(1, Number(left[1]));
+				root.lockedOut = "Too many wrong passwords. Try again in " + n + (n === 1 ? " minute." : " minutes.");
+				return;
+			}
 			if (error) {
 				root.message = text;
 				root.wrong = true;
 			}
 		}
 		function onAuthFailure(text) {
-			// greetd only says "pam_authenticate: AUTH_ERR" and the like; a locked account says so in an
-			// auth message before this, which stays shown
-			root.failed(root.message && root.wrong && !/finger/.test(root.message) ? root.message : "That password isn't right.");
+			// greetd only says "pam_authenticate: AUTH_ERR" and the like; a locked account says so in auth
+			// messages before this
+			root.failed(root.lockedOut ? root.lockedOut : root.message && root.wrong && !/finger/.test(root.message) ? root.message : "That password isn't right.");
 		}
 		function onError(text) {
 			root.errorsInRow++;

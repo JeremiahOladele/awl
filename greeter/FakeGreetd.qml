@@ -4,7 +4,8 @@ import Quickshell.Services.Greetd
 // For testing the login screen only (AWL_GREETER_DRY=1 with AWL_GREETER_FAKE=1); install.sh doesn't
 // copy it. Acts like greetd with pam-greetd: a round that waits for a finger (during which nothing
 // gets through, as with greetd: a cancel waits for the round to end), then the password asked for.
-// "right" is the right password; the person named "nofinger" has no finger added.
+// "right" is the right password; the person named "nofinger" has no finger added, and "lockedout" has
+// had too many wrong passwords.
 QtObject {
 	id: f
 	property bool available: true
@@ -88,6 +89,13 @@ QtObject {
 			return;
 		}
 		note("respond " + (answer === "right" ? "right" : "wrong"));
+		if (user === "lockedout") {
+			state = GreetdState.Inactive;
+			authMessage("The account is locked due to 3 failed logins.", false, false, false);
+			authMessage("(7 minutes left to unlock)", false, false, false);
+			authFailure("pam_authenticate: AUTH_ERR");
+			return;
+		}
 		if (answer === "right") {
 			state = GreetdState.ReadyToLaunch;
 			readyToLaunch();
