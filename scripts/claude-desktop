@@ -1,0 +1,15 @@
+#!/bin/bash
+# The Claude app, told to keep its sign-in in your keyring (KDE Wallet, or GNOME's). It picks a keyring
+# only on desktops it knows, and Hyprland isn't one: without this it says "session will not persist" and
+# asks you to sign in again after every restart. First on awl's PATH, so the start menu, links and awl
+# all start it this way. Your own --password-store, if you give one, is kept.
+me=$(readlink -f "$0")
+app=
+while IFS= read -r found; do
+	[ "$(readlink -f "$found")" = "$me" ] || { app=$found; break; }
+done < <(type -aP claude-desktop)
+[ -n "$app" ] || { echo "The Claude app isn't installed." >&2; exit 127; }
+for arg in "$@"; do
+	case $arg in --password-store=*) exec "$app" "$@" ;; esac
+done
+exec "$app" --password-store=gnome-libsecret "$@"
