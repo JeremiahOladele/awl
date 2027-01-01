@@ -328,10 +328,10 @@ Item {
 				width: tiles.tileW
 				icon: "soundoff"; label: "Block PC"
 				on: Settings.cleanMicEcho
-				tip: !Voice.echoCancel ? "Taking this computer's sound out of your mic needs PipeWire's echo canceller (pipewire-audio)."
-					: (Settings.cleanMicEcho ? "On: what this computer plays (music, videos, people on a call) is taken out of your clean mic. "
-						: "Off: people on a call can hear what this computer plays, like a song. ")
-					+ "They hear it through your speakers, so not with headphones on. Switching it doesn't interrupt a call."
+				tip: (Settings.cleanMicEcho ? "On: only your mic goes through to people. What this computer plays is taken out of your clean mic, and isn't sent with a screen share. "
+						+ (Voice.shareBlocked.length ? "Silenced now: " + Voice.shareBlocked.join(", ") + ". " : "")
+						: "Off: people on a call can hear what this computer plays, like a song, through your speakers or with a screen share. ")
+					+ (!Voice.echoCancel ? "Taking it out of your mic needs PipeWire's echo canceller (pipewire-audio)." : "Switching it doesn't interrupt a call.")
 				onClicked: Settings.set("cleanMicEcho", !Settings.cleanMicEcho)
 			}
 			QuickTile {

@@ -604,7 +604,7 @@ AppWindow {
 						Toggle { anchors.verticalCenter: parent.verticalCenter; on: Settings.cleanMic; onToggled: on => Settings.set("cleanMic", on) }
 					}
 					Line { text: "For every app"; about: "Makes it the default mic."; on: Settings.cleanMicEverywhere; usable: Settings.cleanMic; onToggled: on => Settings.set("cleanMicEverywhere", on) }
-					Line { text: "Take out this computer's sound"; about: "What your speakers play isn't heard back through the mic."; on: Settings.cleanMicEcho; usable: Settings.cleanMic; onToggled: on => Settings.set("cleanMicEcho", on) }
+					Line { text: "Take out this computer's sound"; about: "What your speakers play isn't heard back through the mic, or sent with a screen share (that part works without the clean mic too)."; on: Settings.cleanMicEcho; onToggled: on => Settings.set("cleanMicEcho", on) }
 					Line { text: "Take my echo out of calls"; about: "When you hear yourself come back from the other person's speakers. Works without the clean mic too."; on: Settings.callEcho; onToggled: on => Settings.set("callEcho", on) }
 					// one click instead of off and on: every copy of the clean mic ended, one started from nothing
 					PillButton {

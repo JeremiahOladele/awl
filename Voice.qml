@@ -106,6 +106,15 @@ Singleton {
 		command: ["python3", Quickshell.shellPath("voice/call-echo.py")]
 		running: Settings.callEcho
 	}
+	// Block PC's other half: a screen share can send what this computer plays by itself, next to the
+	// mic (Discord, a browser). While it's on, those recordings are silenced (voice/share-sound.py)
+	property var shareBlocked: []     // the apps silenced right now
+	Process {
+		command: ["python3", Quickshell.shellPath("voice/share-sound.py")]
+		running: Settings.cleanMicEcho
+		stdout: SplitParser { onRead: line => { try { root.shareBlocked = JSON.parse(line).blocked ?? []; } catch (e) {} } }
+		onRunningChanged: if (!running) root.shareBlocked = []
+	}
 	readonly property string mic: cleanUp ? "awl_clean_mic" : ""
 
 	// ---- Lex ----
