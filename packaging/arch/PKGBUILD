@@ -31,6 +31,11 @@ optdepends=(
 	'snapper: system snapshots in Settings'
 	'flatpak: Flatpak apps in the Installer'
 	'paru: AUR apps in the Installer'
+	'qemu-system-x86: Airlock, which opens links in a throwaway mini OS (with the next four)'
+	'virtiofsd: Airlock'
+	'bubblewrap: Airlock'
+	'socat: Airlock'
+	'python-pyqt6-webengine: Airlock'
 )
 install=awl.install
 source=("awl::${AWL_SRC:-git+https://github.com/JeremiahOladele/awl.git}")

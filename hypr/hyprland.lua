@@ -496,7 +496,7 @@ end
 -- Each window keeps its own mode. Hyprland lets only one window per workspace be full screen, so
 -- when another takes over, a full screen window gets it back as soon as you return to it.
 local awlNative  = { "awl-terminal", "awl-settings", "awl-config", "awl-store", "awl-tasks", "awl-drives" }
-local awlBuiltIn = { "awl-files", "awl-flare", "awl-notes", "awl-clipper", "awl-audiolabs", "awl-web-.*" } -- the last: sites installed as apps from Flare
+local awlBuiltIn = { "awl-files", "awl-flare", "awl-notes", "awl-clipper", "awl-audiolabs", "awl-airlock", "awl-web-.*" } -- the last: sites installed as apps from Flare
 local function classes(list) return "^(" .. table.concat(list, "|") .. ")$" end
 local function listed(list, class) for _, c in ipairs(list) do if c == class then return true end end return false end
 local function lockedInBorder(window) return listed(awlNative, window.class) end

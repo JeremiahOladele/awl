@@ -80,6 +80,7 @@ need. Lex and dictation download their speech model the first time you turn them
 
 | For | Install |
 | --- | --- |
+| Airlock: opens links you don't trust in a throwaway mini OS (needs a kernel with virtiofs built in, such as CachyOS's) | `qemu-system-x86`, `virtiofsd`, `bubblewrap`, `socat` and `python-pyqt6-webengine` |
 | awl's own login screen | `greetd`, then `sudo /usr/share/awl/greeter/install.sh` and `sudo /usr/share/awl/greeter/switch.sh awl` |
 | Fingerprint unlock | `fprintd` |
 | Wallpaper Engine scenes | `linux-wallpaperengine-git` (AUR) |

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Airlock
+GenericName=Link tester
+Comment=Open a link you don't trust in a throwaway mini OS, and see what it does
+Exec=awl-run scripts/airlock.py
+Icon=awl-airlock
+Terminal=false
+Categories=Utility;
+Keywords=link;url;test;safe;virus;malware;scam;phishing;sandbox;isolated;check;qr;tunnel;

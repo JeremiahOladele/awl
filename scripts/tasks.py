@@ -50,12 +50,12 @@ CRITICAL = {"systemd", "Hyprland", "kwin_wayland", "dbus-daemon", "dbus-broker",
 # awl's own apps and helpers, by what they run
 AWL_APPS = {"Terminal.qml": ("Terminal", "awl-terminal"), "SettingsApp.qml": ("Settings", "awl-settings"),
             "Config.qml": ("Config", "awl-config"), "Store.qml": ("Installer", "awl-store"), "NotesApp.qml": ("Notes", "awl-notes"),
-            "FilesApp.qml": ("Files Plus", "awl-files"), "ClipperReview.qml": ("Clipper", "awl-clipper"), "ClipperApp.qml": ("Clipper", "awl-clipper"), "AudioLabs.qml": ("Audio Labs", "awl-audiolabs"),
+            "FilesApp.qml": ("Files Plus", "awl-files"), "ClipperReview.qml": ("Clipper", "awl-clipper"), "ClipperApp.qml": ("Clipper", "awl-clipper"), "AudioLabs.qml": ("Audio Labs", "awl-audiolabs"), "Airlock.qml": ("Airlock", "awl-airlock"),
             "TaskManager.qml": ("Task Manager", "awl-tasks"), "DriveManager.qml": ("Drive Manager", "awl-drives"), "FilePicker.qml": ("File picker", "awl-files")}
 AWL_HELPERS = {"lex.py": "Lex", "brain.py": "Lex's brain", "clean-mic.py": "Clean mic", "watch.py": "Mic and camera watch",
                "files.py": "Files Plus (keeping its list)", "search.py": "Quick search", "clipper.py": "Clipper",
                "stats.py": "Performance numbers", "tasks.py": "Task Manager", "workspaces.py": "Workspaces",
-               "see.py": "Picture search", "notes.py": "Notes", "store.py": "Installer", "keep-shell.sh": "awl"}
+               "see.py": "Picture search", "notes.py": "Notes", "store.py": "Installer", "airlock.py": "Airlock", "keep-shell.sh": "awl"}
 
 
 def critical(p):

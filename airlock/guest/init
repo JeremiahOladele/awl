@@ -1,0 +1,32 @@
+#!/usr/bin/bash
+# The mini OS's first process (scripts/airlock.py starts it). Its files are this computer's own /usr,
+# read-only, so there is nothing to download or keep up to date; all it can write to is memory, and
+# that is gone when it stops. The link comes on the kernel's command line, the report goes out through
+# the port called "report".
+export PATH=/usr/bin HOME=/tmp/home LANG=C.UTF-8
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t tmpfs tmpfs /run
+mount -t tmpfs -o mode=1777 tmpfs /tmp
+mkdir -p /dev/shm /dev/pts /tmp/home
+mount -t tmpfs -o mode=1777 tmpfs /dev/shm
+mount -t devpts devpts /dev/pts
+modprobe virtio_net
+ip link set lo up
+for _ in $(seq 100); do
+	for n in /sys/class/net/*; do n=${n##*/}; [ "$n" = lo ] || break 2; done
+	sleep .02
+done
+# the only address that answers is scripts/airlock.py's gatekeeper
+ip addr add 10.0.2.15/24 dev "$n"
+ip link set "$n" up
+for p in /sys/class/virtio-ports/*; do [ "$(cat "$p/name")" = report ] && port=/dev/${p##*/}; done
+chown 1000:1000 /tmp/home "$port"
+for a in $(cat /proc/cmdline); do case $a in airlock.url=*) url=$(echo "${a#*=}" | base64 -d) ;; esac; done
+if [ -f /airlock/probe.py ]; then # only there in tests: tries to get out, with every right there is
+	python3 -I /airlock/probe.py > "$port" 2>&1
+else
+	setpriv --reuid 1000 --regid 1000 --clear-groups --no-new-privs python3 -I /airlock/open.py "$url" "$port" > /dev/console 2>&1
+fi
+echo o > /proc/sysrq-trigger
+while :; do :; done
