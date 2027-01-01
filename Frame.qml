@@ -405,7 +405,7 @@ Scope {
 			Timer {
 				id: spotWait
 				interval: 140
-				onTriggered: if (canvas.atMenuSpot) { canvas.spotArmed = false; Ui.openMenu(root.screen.name, ""); }
+				onTriggered: if (canvas.atMenuSpot) { canvas.spotArmed = false; Ui.openMenu(root.screen.name, ""); Ui.menuByEdge = true; }
 			}
 			Strip {
 				id: stripR

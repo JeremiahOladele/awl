@@ -135,11 +135,26 @@ Item {
 	onOpenChanged: if (open) {
 		everOpened = true;
 		Workspaces.refresh();
+		rested = null;
 		files = [];
 		field.clear();
 		list.currentIndex = 0;
 		list.positionViewAtBeginning();
 		if (!paged) field.forceActiveFocus();
+	}
+
+	// The cursor over a row highlights it. Opened from the bottom edge, whatever is under the cursor counts;
+	// opened with a key, only once the cursor itself moves: a row that slides under a resting cursor (the
+	// menu growing in, or changing height with the search) says it moved too, so its place on the screen is compared.
+	property var rested: null // where the cursor was last seen, in the window
+	function pointed(index: int, at: point): void {
+		if (!Ui.menuByEdge) {
+			const from = rested;
+			if (from && Math.abs(at.x - from.x) + Math.abs(at.y - from.y) < 3) return;
+			rested = at;
+			if (!from) return;
+		}
+		list.currentIndex = index;
 	}
 
 	onPagedChanged: if (!paged && open) field.forceActiveFocus()
@@ -322,7 +337,7 @@ Item {
 					anchors { fill: parent; topMargin: row.head }
 					hoverEnabled: true
 					cursorShape: Qt.PointingHandCursor
-					onPositionChanged: list.currentIndex = row.index
+					onPositionChanged: mouse => root.pointed(row.index, mapToItem(null, mouse.x, mouse.y))
 					onClicked: mouse => root.start(row.modelData, !!(mouse.modifiers & Qt.ShiftModifier))
 				}
 				Item {

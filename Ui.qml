@@ -25,6 +25,7 @@ Singleton {
 	onStatusScreenChanged: if (statusScreen !== "") pocketScreen = ""
 	onSideScreenChanged: if (sideScreen !== "") pocketScreen = ""
 	onMenuScreenChanged: if (menuScreen !== "") pocketScreen = ""
+	property bool menuByEdge: false // opened by pushing the cursor against the bottom edge, not by a key
 	property string menuPage: ""   // "" = apps and commands, "wallpaper"
 	// The screen edge the cursor rests against over a full screen window, as Hyprland sees it
 	// (hyprland.lua): "l", "t", "r", "b"; "near-l" and so on while close to one; or "". On the
@@ -45,6 +46,7 @@ Singleton {
 	function hideApp(item: Item): void { if (app?.key === String(item)) app = null; }
 
 	function openMenu(screen: string, page: string): void {
+		menuByEdge = false;
 		menuPage = page;
 		menuScreen = screen;
 		statusScreen = "";
